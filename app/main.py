@@ -237,8 +237,8 @@ async def voice_ws(
 
     history = await asyncio.to_thread(get_recent_turns, conversation_id, 20)
     await websocket.send_json({
-        # "type": "history",
-        "type": "ready",
+        "type": "history",
+        # "type": "ready",
         "turns": [
             {
                 "user_text": t.user_text,

@@ -1,3 +1,29 @@
+# SQLite база данни и WAL файлове
 *.db
 *.db-shm
 *.db-wal
+
+# Python и виртуална среда
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+
+# Среда, логове и временни файлове
+.env
+*.log
+verify_db.py
+
+# IDE (PyCharm / VS Code)
+.idea/
+.vscode/
+
+# AI модели и тегла (за защита от случайно качване на GB файлове)
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.pth
