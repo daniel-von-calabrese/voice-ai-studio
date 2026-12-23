@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Mirca Voice CV</title>
+    <style>
+        body { font-family: system-ui, -apple-system, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; background: #0f172a; color: #f8fafc; }
+        .controls { display: flex; gap: 0.75rem; margin-bottom: 1.5rem; flex-wrap: wrap; }
+        button { padding: 0.6rem 1.2rem; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; transition: opacity 0.2s; }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+        #startBtn { background: #22c55e; color: #052e16; }
+        #stopBtn { background: #ef4444; color: #fff; }
+        #downloadBtn { background: #3b82f6; color: #fff; }
+        #clearBtn { background: #64748b; color: #fff; }
+        #imageBtn { background: #8b5cf6; color: #fff; }
+        .msg img { max-width: 100%; border-radius: 4px; margin-top: 0.4rem; display: block; }
+<!--        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }-->
+        .panel { background: #1e293b; padding: 1rem; border-radius: 8px; border: 1px solid #334155; }
+        #transcript { height: 350px; overflow-y: auto; display: flex; flex-direction: column; gap: 0.5rem; }
+        .msg { padding: 0.5rem 0.75rem; border-radius: 6px; font-size: 0.95rem; max-width: 85%; }
+        .user { background: #334155; align-self: flex-end; }
+        .assistant { background: #0284c7; align-self: flex-start; }
+        pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85rem; color: #38bdf8; }
+        #log { white-space: pre-wrap; overflow-wrap: anywhere; background: #1e293b; border: 1px solid #334155; padding: 1rem; border-radius: 8px; min-height: 7rem; font-size: 0.85rem; color: #cbd5e1; }
+        #status { margin-bottom: 1rem; font-size: 0.9rem; color: #94a3b8; }
+        .vision-status {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 14px;
+            margin: 8px 0;
+            background: rgba(59, 130, 246, 0.15);
+            border: 1px solid rgba(59, 130, 246, 0.4);
+            border-radius: 8px;
+            color: #93c5fd;
+            font-size: 0.9rem;
+        }
+
+        .vision-status .spinner {
+            width: 16px;
+            height: 16px;
+            border: 2px solid #93c5fd;
+            border-top-color: transparent;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+        #startBtn {
+            touch-action: none;          /* Спира скролването и зуумването при задържане на пръст */
+            user-select: none;           /* Спира маркирането на текста на бутона */
+            -webkit-user-select: none;
+            -webkit-touch-callout: none; /* Спира контекстното меню на iPhone/Android при задържане */
+        }
+    </style>
+    <script src="{{ url_for('static', path='../static/js/app.js') }}" defer></script>
+</head>
+<body>
+    <h1>Voice AI Studio</h1>
+    <p>Локална демонстрация: микрофон → Silero VAD → Whisper → CV → глас. Използвай слушалки, за да избегнеш обратна връзка.</p>
+    <div id="visionStatus" class="vision-status" style="display: none;">
+        <span class="spinner"></span>
+        <span id="visionStatusText">Анализиране на снимката (първото зареждане на LLaVA отнема ~10–15 сек.)...</span>
+    </div>
+    <div class="controls">
+        <button id="startBtn">Старт</button>
+        <button id="stopBtn" disabled>Стоп</button>
+        <input type="file" id="imageInput" accept="image/*" hidden>
+        <button id="imageBtn" type="button">📷 Снимка</button>
+        <select id="modeSelect" aria-label="Избор на режим">
+            <option value="">Изберете режим</option>
+            <option value="cv">1. Съставяне на CV (HR)</option>
+            <option value="coach">2. Треньор за интервюта</option>
+            <option value="assistant">3. Гласов асистент</option>
+            <option value="transcriber">4. Транскрипция с резюме</option>
+        </select>
+        <button id="downloadBtn" disabled>Изтегли CV (JSON)</button>
+        <button id="clearBtn">Изчисти</button>
+    </div>
+    <p id="status" aria-live="polite">Статус: В готовност</p>
+
+    <div class="">
+        <div class="panel">
+            <h3>Диалог</h3>
+            <div id="transcript"></div>
+        </div>
+        <div class="panel">
+            <h3>Извлечени данни (JSON)</h3>
+            <pre id="cvOutput">{}</pre>
+        </div>
+    </div>
+
+    <h2>Събития</h2>
+    <div id="log" aria-live="polite"></div>
+
+    <div style="margin-top: 1.5rem;">
+        <p>Последен запис:</p>
+        <audio id="recordingPlayback" controls></audio>
+    </div>
+</body>
+</html>

@@ -1,0 +1,21 @@
+Metadata-Version: 2.4
+Name: voice_ai_studio
+Version: 0.1.0
+Summary: Voice AI Studio with FastAPI, Ollama, Whisper, TTS
+Requires-Dist: fastapi
+Requires-Dist: openai
+Requires-Dist: edge-tts
+Requires-Dist: faster-whisper
+Requires-Dist: sqlalchemy
+Requires-Dist: silero-vad
+Requires-Dist: uvicorn
+Requires-Dist: torch
+Requires-Dist: ollama>=0.6.5
+Requires-Dist: pydantic>=2.14.4
+Requires-Dist: make>=0.1.6.post2
+Requires-Dist: python-multipart>=0.0.37
+Provides-Extra: dev
+Requires-Dist: pytest; extra == "dev"
+Requires-Dist: pytest-asyncio; extra == "dev"
+Requires-Dist: ruff; extra == "dev"
+Requires-Dist: pre-commit; extra == "dev"

@@ -1,0 +1,640 @@
+let mediaRecorder = null;
+let recordedChunks = [];
+let recordingUrl = null;
+let recordingStartedAt = 0;
+
+function beginLocalRecording(stream) {
+    recordedChunks = [];
+
+    const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : '';
+
+    const recorder = new MediaRecorder(
+        stream,
+        mimeType ? { mimeType } : {}
+    );
+
+    mediaRecorder = recorder;
+    console.log('Формат:', recorder.mimeType);
+
+    recorder.onstart = () => {
+        recordingStartedAt = performance.now();
+        console.log('✅ Записът започна!');
+    };
+
+    recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+            recordedChunks.push(event.data);
+        }
+    };
+
+    recorder.onerror = (event) => {
+        console.error('❌ Грешка при запис:', event.error);
+    };
+
+    recorder.onstop = () => {
+        const blob = new Blob(recordedChunks, {
+            type: recorder.mimeType
+        });
+
+        if (blob.size === 0) {
+            console.error('❌ Аудиофайлът е празен!');
+            return;
+        }
+
+        if (recordingUrl) {
+            URL.revokeObjectURL(recordingUrl);
+        }
+
+        recordingUrl = URL.createObjectURL(blob);
+        const audio = document.getElementById('recordingPlayback');
+
+        if (audio) {
+            audio.onerror = () => {
+                console.error('❌ Грешка при възпроизвеждане:', audio.error);
+            };
+
+            audio.onloadedmetadata = () => {
+                console.log('✅ Аудиото е заредено, продължителност:', audio.duration);
+            };
+
+            audio.src = recordingUrl;
+            audio.load();
+        }
+    };
+
+    recorder.start(1000);
+}
+
+function endLocalRecording() {
+    if (!mediaRecorder) return;
+
+    if (mediaRecorder.state === 'recording') {
+        mediaRecorder.stop();
+    }
+}
+
+(() => {
+    const root = document;
+
+    let socket, context, stream, source, processor, player, expectAudio = false;
+    let latestCvData = {};
+
+    const log = root.querySelector('#log'),
+        state = root.querySelector('#status'),
+        start = root.querySelector('#startBtn'),
+        stop = root.querySelector('#stopBtn'),
+        downloadBtn = root.querySelector('#downloadBtn'),
+        clearBtn = root.querySelector('#clearBtn'),
+        imageBtn = root.querySelector('#imageBtn'),
+        imageInput = root.querySelector('#imageInput'),
+        transcript = root.querySelector('#transcript'),
+        cvOutput = root.querySelector('#cvOutput'),
+        cvLegacy = root.querySelector('#cv');
+
+    function note(s) {
+        if (!log) return;
+        log.textContent = (new Date().toLocaleTimeString() + ' ' + s + '\n' + log.textContent).slice(0, 4000);
+    }
+
+    function setState(s) {
+        if (!state) return;
+        state.textContent = 'Статус: ' + s;
+    }
+
+    function appendMessage(role, text) {
+        if (!transcript || !text) return;
+        const div = document.createElement('div');
+        div.className = `msg ${role}`;
+        div.textContent = text;
+        transcript.appendChild(div);
+        transcript.scrollTop = transcript.scrollHeight;
+    }
+
+    function updateCvDisplay(data) {
+        latestCvData = data || {};
+        const formatted = JSON.stringify(latestCvData, null, 2);
+        if (cvOutput) cvOutput.textContent = formatted;
+        if (cvLegacy) cvLegacy.textContent = formatted;
+        if (downloadBtn) {
+            downloadBtn.disabled = Object.keys(latestCvData).length === 0;
+        }
+    }
+
+    function silencePlayback() {
+        if (player) {
+            player.pause();
+            player.removeAttribute("src");
+            player.load();
+        }
+    }
+
+    function downsample(input, rate) {
+        if (rate === 16000) {
+            return input;
+        }
+
+        let step = rate / 16000, n = Math.floor(input.length / step), out = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+            let a = Math.floor(i * step), b = Math.max(a + 1, Math.floor((i + 1) * step));
+            let sum = 0;
+            for (let k = a; k < Math.min(b, input.length); k++) sum += input[k];
+            out[i] = sum / Math.min(b - a, input.length - a);
+        }
+        return out;
+    }
+
+    async function begin() {
+        start.disabled = true;
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                    echoCancellation: true,
+                    noiseSuppression: true,
+                    autoGainControl: true
+                }
+            });
+
+            beginLocalRecording(stream);
+            context = new AudioContext();
+            source = context.createMediaStreamSource(stream);
+            processor = context.createScriptProcessor(4096, 1, 1);
+
+            processor.onaudioprocess = e => {
+                if (!socket || socket.readyState !== 1) return;
+
+                const pcm = downsample(e.inputBuffer.getChannelData(0), context.sampleRate);
+                const out = new Int16Array(pcm.length);
+                for (let i = 0; i < out.length; i++) {
+                    out[i] = Math.max(-32768, Math.min(32767, Math.round(pcm[i] * 32767)));
+                }
+                socket.send(out.buffer);
+            };
+
+            source.connect(processor);
+            processor.connect(context.destination);
+
+
+            // Когато отваряте WebSocket връзката, подайте ?cid=...
+            const conversationId = getOrCreateConversationId();
+//            const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+//            const ws = new WebSocket(`${wsProtocol}//${window.location.host}/ws/voice?cid=${encodeURIComponent(conversationId)}`);
+
+            const wsProtocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
+            const selectedMode = localStorage.getItem("currentMode") ? localStorage.getItem("currentMode") : 'cv';
+            console.log(`${wsProtocol}${location.host}/ws/voice?mode=${selectedMode}&cid=${encodeURIComponent(conversationId)}`);
+            socket = new WebSocket(`${wsProtocol}${location.host}/ws/voice?mode=${selectedMode}&cid=${encodeURIComponent(conversationId)}`);
+            socket.binaryType = 'blob';
+
+            socket.onopen = () => {
+                stop.disabled = false;
+                setState('Слушам (16 kHz PCM)');
+                note('Връзката със сървъра е установена.');
+            };
+
+            function renderHistory(turns) {
+                if (!Array.isArray(turns) || turns.length === 0) return;
+
+                // Изчистваме чата преди да заредим историята (за да не се дублира при реконект)
+                const chatBox = document.getElementById("chatBox"); // или ID-то на вашия контейнер за съобщения
+                if (chatBox) chatBox.innerHTML = "";
+
+                turns.forEach((turn) => {
+                    if (turn.user_text) {
+                        // Тук ползвайте вашата функция за добавяне на съобщение (напр. appendMessage / addMessage)
+                        appendMessage("user", turn.user_text);
+                    }
+                    if (turn.assistant_text) {
+                        appendMessage("assistant", turn.assistant_text);
+                    }
+                });
+            }
+
+            socket.onmessage = async e => {
+                if (e.data instanceof Blob) {
+                    if (expectAudio) {
+                        expectAudio = false;
+                        silencePlayback();
+                        const mp3Blob = new Blob([e.data], { type: 'audio/mpeg' });
+                        const url = URL.createObjectURL(mp3Blob);
+                        player = new Audio(url);
+                        player.onended = () => URL.revokeObjectURL(url);
+                        player.onerror = (e) => {
+                                if (!player.getAttribute("src") || !player.error) {
+                                    return;
+                                }
+
+                            const errCode = player.error?.code;
+                            const errMsg = player.error?.message || "Неизвестна аудио грешка";
+                            console.error("Грешка при възпроизвеждане на аудио:", errCode, errMsg);
+                        }
+
+                        try {
+                            await player.play();
+                        } catch (err) {
+                            note('Натисни страницата за разрешаване на звук: ' + err.message);
+                        }
+                    }
+                    return;
+                }
+
+                let m = JSON.parse(e.data);
+                if (m.type === "ready") {
+                    // Зареждаме историята от SQLite веднага при свързване!
+                    if (m.history) {
+                        renderHistory(m.history);
+                    }
+                }
+
+                switch (m.type) {
+                    case 'state':
+                    case 'cv':
+                        updateCvDisplay(m.data);
+                        if (m.answer) {
+                            appendMessage('assistant', m.answer);
+                            note('Асистент: ' + m.answer);
+                        }
+                        break;
+                    case 'transcript':
+                        appendMessage('user', m.text);
+                        note('Разпознато: ' + m.text);
+                        break;
+                    case 'audio':
+                        expectAudio = true;
+                        break;
+                    case 'speech_start':
+                        silencePlayback();
+                        note('Засечена реч');
+                        break;
+                    case 'processing':
+                        setState('Обработвам...');
+                        break;
+                    case 'metrics':
+                        note('STT ' + m.stt_ms + ' ms / LLM ' + m.llm_ms + ' ms / TTS ' + m.tts_ms + ' ms');
+                        setState('Слушам');
+                        break;
+                    case 'error':
+                        note('Грешка: ' + m.message);
+                        setState('Грешка');
+                        break;
+                    default:
+                        note(m.type);
+                }
+            };
+
+            socket.onerror = () => note('WebSocket проблем');
+            socket.onclose = (event) => {
+                console.log('WebSocket затворен:', event.code, event.reason);
+                setState('WebSocket прекъснат');
+            };
+        } catch (e) {
+            note('Старт неуспешен: ' + e.message);
+            end();
+        }
+    }
+
+    function renderHistory(turns) {
+        if (!Array.isArray(turns) || turns.length === 0) return;
+        turns.forEach((turn) => {
+            if (turn.user_text) {
+                // Заменете appendMessage с вашата съществуваща функция за добавяне на балонче в чата
+                appendMessage("user", turn.user_text);
+            }
+            if (turn.assistant_text) {
+                appendMessage("assistant", turn.assistant_text);
+            }
+        });
+    }
+
+    function end() {
+        endLocalRecording();
+        silencePlayback();
+
+        if (processor) {
+            processor.disconnect();
+            processor.onaudioprocess = null;
+            processor = null;
+        }
+        if (source) {
+            source.disconnect();
+            source = null;
+        }
+        if (stream) {
+            stream.getTracks().forEach(t => t.stop());
+            stream = null;
+        }
+        if (context) {
+            context.close();
+            context = null;
+        }
+        if (socket) {
+            const ws = socket;
+            socket = null;
+            if (ws.readyState < 2) ws.close();
+        }
+
+        start.disabled = false;
+        stop.disabled = true;
+        setState('Изключено');
+    }
+
+    function downloadCv() {
+        const blob = new Blob([JSON.stringify(latestCvData, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'cv_data.json';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+    }
+
+    function setVisionLoading(isLoading, customText = "") {
+        const statusEl = document.getElementById("visionStatus");
+        const textEl = document.getElementById("visionStatusText");
+        const imageBtn = document.getElementById("imageBtn");
+
+        if (statusEl) {
+            statusEl.style.display = isLoading ? "flex" : "none";
+            if (customText && textEl) textEl.textContent = customText;
+        }
+        if (imageBtn) {
+            imageBtn.disabled = isLoading;
+        }
+    }
+
+    function clearAll() {
+        if (socket && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({ type: 'reset' }));
+        }
+        if (transcript) {
+            transcript.innerHTML = '';
+        }
+        if (log) {
+            log.textContent = '';
+        }
+        updateCvDisplay({});
+        note('Интерфейсът е изчистен.');
+    }
+
+    async function handleImageUpload(file) {
+        if (!file || !file.type.startsWith("image/")) {
+            return;
+        }
+
+        // Взимаме евентуален въпрос от текстовото поле (ако потребителят е написал нещо)
+        const textInput = document.getElementById("textInput") || document.getElementById("messageInput");
+        const userQuestion = textInput ? textInput.value.trim() : "";
+        if (textInput && userQuestion) {
+            textInput.value = "";
+        }
+
+        // 1. Показваме миниатюра на снимката в диалога
+        if (transcript) {
+            const div = document.createElement('div');
+            div.className = 'msg user';
+            const img = document.createElement('img');
+            img.src = URL.createObjectURL(file);
+            img.alt = file.name;
+            img.onload = () => URL.revokeObjectURL(img.src);
+            div.appendChild(img);
+            transcript.appendChild(div);
+            transcript.scrollTop = transcript.scrollHeight;
+        }
+
+        // Показваме миниатюрата (и въпроса, ако има такъв) в чата
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            const caption = userQuestion ? `<p>${userQuestion}</p>` : "";
+            appendMessage("user", `<img src="${e.target.result}" alt="Качена снимка">${caption}`);
+        };
+        reader.readAsDataURL(file);
+
+        // Включваме индикатора за зареждане на LLaVA
+        setVisionLoading(true, "Зареждане на LLaVA и анализ на снимката...");
+
+        if (imageBtn) imageBtn.disabled = true;
+        const prevState = state ? state.textContent.replace('Статус: ', '') : 'В готовност';
+        setState('Анализирам снимката (LLaVA)...');
+        note('Качване на снимка: ' + file.name + ' (при първо пускане LLaVA зарежда ~10 сек.)');
+
+        try {
+            const formData = new FormData();
+            formData.append('image', file);
+
+            if (userQuestion) {
+                formData.append("prompt", userQuestion);
+            }
+
+            console.log(file);
+            console.log(formData);
+
+            const result = await fetch('/analyze-image', {
+                method: 'POST',
+                body: formData
+            });
+
+            if (!result.ok) {
+                const errData = await result.json().catch(() => ({}));
+                throw new Error(errData.detail || `HTTP ${result.status}`);
+            }
+
+            const data = await result.json();
+            const description = (data.description || '').trim();
+            note('LLaVA анализ готов.');
+
+            // Препращаме описанието, въпроса и метриките към Qwen3 по WebSocket
+            if (socket && socket.readyState === WebSocket.OPEN) {
+                socket.send(JSON.stringify({
+                    type: "image_context",
+                    description: result.description,
+                    question: userQuestion,
+                    image_hash: result.image_hash,
+                    vision_ms: result.vision_ms || 0.0,
+                }));
+            }
+
+            // 2. Ако гласовата сесия е активна, пращаме описанието към Qwen3 за гласов коментар
+            if (socket && socket.readyState === WebSocket.OPEN && description) {
+                socket.send(JSON.stringify({
+                    type: 'image_context',
+                    description: description
+                }));
+                setState('Обработвам...');
+            } else if (description) {
+                // Ако микрофонът не е стартиран, показваме описанието директно в чата
+                appendMessage('assistant', description);
+                setState(prevState);
+            }
+        } catch (err) {
+            note('Грешка при анализ на снимка: ' + err.message);
+            setState('Грешка');
+        } finally {
+            setVisionLoading(false);
+            if (imageBtn) {
+                imageBtn.disabled = false;
+            }
+        }
+    }
+
+    start.addEventListener('click', begin);
+    stop.addEventListener('click', end);
+    if (downloadBtn) {
+        downloadBtn.addEventListener('click', downloadCv);
+    }
+    if (clearBtn) {
+        clearBtn.addEventListener('click', clearAll);
+    }
+    imageBtn.addEventListener('click', () => imageInput.click());
+    imageInput.addEventListener('change', e => {
+        if (e.target.files[0]) {
+            handleImageUpload(e.target.files[0]);
+            e.target.value = '';
+        }
+    });
+
+    document.addEventListener("DOMContentLoaded", () => {
+        const modeSelect = document.getElementById("modeSelect");
+        if (modeSelect) {
+            modeSelect.addEventListener("change", (event) => {
+                changeMode(event.target.value);
+            });
+        }
+    });
+
+    function changeMode(value) {
+      const mode = document.getElementById("modeSelect").value;
+      // Save the mode in localStorage or send it to backend
+      localStorage.setItem("currentMode", mode);
+    }
+
+    function getOrCreateConversationId() {
+        let cid = localStorage.getItem("voice_ai_cid");
+        if (!cid) {
+            cid = (crypto.randomUUID)
+                ? crypto.randomUUID()
+                : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+                    const r = (Math.random() * 16) | 0;
+                    return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
+                });
+            localStorage.setItem("voice_ai_cid", cid);
+        }
+        return cid;
+    }
+
+    document.addEventListener("paste", (event) => {
+        const items = event.clipboardData?.items;
+        if (!items) {
+            return;
+        }
+
+        for (const item of items) {
+            if (item.type.startsWith("image/")) {
+                const file = item.getAsFile();
+                if (file) {
+                    event.preventDefault();
+                    handleImageUpload(file);
+                    break;
+                }
+            }
+        }
+    });
+
+    // 1. Автоматичен избор на поддържан аудио формат (Chrome/Android -> webm, iPhone/Safari -> mp4)
+    function getSupportedMimeType() {
+        const types = [
+            "audio/webm;codecs=opus",
+            "audio/webm",
+            "audio/mp4",
+            "audio/ogg;codecs=opus",
+        ];
+        for (const type of types) {
+            if (window.MediaRecorder && MediaRecorder.isTypeSupported(type)) {
+                return type;
+            }
+        }
+        return ""; // Браузърът сам избира формата по подразбиране
+    }
+
+    // 2. Отключване на аудио плейъра на телефон при първо докосване
+    let audioUnlocked = false;
+    function unlockMobileAudio(playerElement) {
+        if (audioUnlocked || !playerElement) return;
+        // Тих 1-секунден WAV за отключване на autoplay на iOS/Android
+        playerElement.src = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+        playerElement.play()
+            .then(() => {
+                playerElement.pause();
+                playerElement.removeAttribute("src");
+                audioUnlocked = true;
+            })
+            .catch(() => {});
+    }
+
+    // 3. Универсално закачане на бутона за запис (работи и с мишка, и с пръст на телефон)
+    const recordBtn = document.getElementById("startBtn"); // или ID-то на вашия бутон
+    const audioPlayer = document.getElementById("player");  // или ID-то на вашия <audio> елемент
+
+    if (recordBtn) {
+        recordBtn.addEventListener("pointerdown", async (e) => {
+            e.preventDefault();
+            recordBtn.setPointerCapture(e.pointerId); // Държи записа активен дори пръстът да се мръдне леко
+            unlockMobileAudio(audioPlayer);
+
+            // Извикайте вашата функция за старт на записа, напр. startRecording();
+            await startMobileSafeRecording();
+        });
+
+        const stopHandler = (e) => {
+            if (recordBtn.hasPointerCapture(e.pointerId)) {
+                recordBtn.releasePointerCapture(e.pointerId);
+            }
+            // Извикайте вашата функция за спиране на записа, напр. stopRecording();
+            if (typeof stopRecording === "function") {
+                stopRecording();
+            }
+        };
+
+        recordBtn.addEventListener("pointerup", stopHandler);
+        recordBtn.addEventListener("pointercancel", stopHandler);
+    }
+
+    // 4. Безопасно стартиране на MediaRecorder за телефон и десктоп
+    let mediaRecorder = null;
+    let audioChunks = [];
+
+    async function startMobileSafeRecording() {
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            const mimeType = getSupportedMimeType();
+            mediaRecorder = mimeType
+                ? new MediaRecorder(stream, { mimeType })
+                : new MediaRecorder(stream);
+
+            audioChunks = [];
+            mediaRecorder.ondataavailable = (event) => {
+                if (event.data && event.data.size > 0) {
+                    audioChunks.push(event.data);
+                }
+            };
+
+            mediaRecorder.onstop = () => {
+                const blobType = mimeType || mediaRecorder.mimeType || "audio/webm";
+                const audioBlob = new Blob(audioChunks, { type: blobType });
+
+                // Изпращане по вашия WebSocket
+                if (typeof ws !== "undefined" && ws && ws.readyState === WebSocket.OPEN) {
+                    ws.send(audioBlob);
+                }
+                stream.getTracks().forEach((track) => track.stop());
+            };
+
+            mediaRecorder.start();
+        } catch (err) {
+            console.error("Грешка с микрофона на устройството:", err);
+            alert("Няма достъп до микрофона. Проверете дали сайтът е отворен през HTTPS.");
+        }
+    }
+})();

@@ -1,0 +1,44 @@
+[project]
+name = "voice_ai_studio"
+version = "0.1.0"
+description = "Voice AI Studio with FastAPI, Ollama, Whisper, TTS"
+dependencies = [
+    "fastapi",
+    "openai",
+    "edge-tts",
+    "faster-whisper",
+    "sqlalchemy",
+    "silero-vad",
+    "uvicorn",
+    "torch",
+    "ollama>=0.6.5",
+    "pydantic>=2.14.4",
+    "make>=0.1.6.post2",
+    "python-multipart>=0.0.37",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "ruff",
+    "pre-commit",
+]
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project.scripts]
+voice-ai-studio = "app.main:app"
+
+[tool.setuptools.packages.find]
+where = ["app"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

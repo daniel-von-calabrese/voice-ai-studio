@@ -1,0 +1,16 @@
+README.md
+pyproject.toml
+app/modes/__init__.py
+app/modes/cv_logic.py
+app/modes/modes_registry.py
+app/modes/registry.py
+app/services/__init__.py
+app/services/audio_pipeline.py
+app/voice_ai_studio.egg-info/PKG-INFO
+app/voice_ai_studio.egg-info/SOURCES.txt
+app/voice_ai_studio.egg-info/dependency_links.txt
+app/voice_ai_studio.egg-info/entry_points.txt
+app/voice_ai_studio.egg-info/requires.txt
+app/voice_ai_studio.egg-info/top_level.txt
+tests/test_e2e.py
+tests/test_modes.py
