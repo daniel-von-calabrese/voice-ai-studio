@@ -7,7 +7,7 @@
 - `tests/` - tests
 
 ## Architecture
-- **Backend**: FastAPI with Ollama integration (qwen3:30b:A3b) and `faster-whisper`.
+- **Backend**: FastAPI with Ollama integration (Qwen3-14B) and `faster-whisper`.
 - **Audio processing**: CUDA float16 for performance optimization.
 - **Database**: SQLite for session and metrics logging.
 - **GPU**: Tesla V100 (32GB VRAM).

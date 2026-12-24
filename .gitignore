@@ -28,3 +28,5 @@ verify_db.py
 *.bin
 *.pt
 *.pth
+
+*.exe
