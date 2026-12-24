@@ -6,7 +6,8 @@
 # Python и виртуална среда
 .venv/
 venv/
-__pycache__/
+app/__pycache__/
+tests/__pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/

@@ -89,6 +89,8 @@ function endLocalRecording() {
         clearBtn = root.querySelector('#clearBtn'),
         imageBtn = root.querySelector('#imageBtn'),
         imageInput = root.querySelector('#imageInput'),
+        cameraBtn = root.querySelector('#cameraBtn'),
+        cameraInput = root.querySelector('#cameraInput'),
         transcript = root.querySelector('#transcript'),
         cvOutput = root.querySelector('#cvOutput'),
         cvLegacy = root.querySelector('#cv');
@@ -379,9 +381,81 @@ function endLocalRecording() {
         note('Интерфейсът е изчистен.');
     }
 
-    async function handleImageUpload(file) {
-        if (!file || !file.type.startsWith("image/")) {
+    let pendingImages = [];
+
+    function renderPendingImages() {
+        const tray = document.getElementById('imageTray');
+        const list = document.getElementById('imagePreviewList');
+        const sendBtn = document.getElementById('sendImagesBtn');
+        if (!tray || !list || !sendBtn) return;
+
+        list.innerHTML = '';
+        if (pendingImages.length === 0) {
+            tray.style.display = 'none';
             return;
+        }
+
+        tray.style.display = 'flex';
+        sendBtn.textContent = `🚀 Анализирай (${pendingImages.length})`;
+
+        pendingImages.forEach((file, idx) => {
+            const wrap = document.createElement('div');
+            wrap.style.position = 'relative';
+            wrap.style.display = 'inline-block';
+
+            const img = document.createElement('img');
+            img.src = URL.createObjectURL(file);
+            img.alt = file.name;
+            img.style.width = '72px';
+            img.style.height = '72px';
+            img.style.objectFit = 'cover';
+            img.style.borderRadius = '6px';
+            img.onload = () => URL.revokeObjectURL(img.src);
+
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.textContent = '×';
+            del.style.cssText = 'position:absolute; top:-4px; right:-4px; width:20px; height:20px; padding:0; border-radius:50%; background:#dc2626; color:#fff; font-size:12px; line-height:1;';
+            del.onclick = () => {
+                pendingImages.splice(idx, 1);
+                renderPendingImages();
+            };
+
+            wrap.appendChild(img);
+            wrap.appendChild(del);
+            list.appendChild(wrap);
+        });
+    }
+
+    function queueImages(filesOrFile) {
+        const files = Array.isArray(filesOrFile) ? filesOrFile : [filesOrFile];
+        const valid = files.filter(f => f && f.type && f.type.startsWith('image/'));
+        if (valid.length === 0) return;
+
+        pendingImages.push(...valid);
+        renderPendingImages();
+        note(`Добавени снимки в кошницата: ${valid.length} (общо ${pendingImages.length})`);
+    }
+
+    async function handleImageUpload(files) {
+
+        for (let x in files) {
+            if (!files[x] || !files[x].type.startsWith("image/")) {
+                return;
+            }
+
+            // 1. Показваме миниатюра на снимката в диалога
+            if (transcript) {
+                const div = document.createElement('div');
+                div.className = 'msg user';
+                const img = document.createElement('img');
+                img.src = URL.createObjectURL(files[x]);
+                img.alt = files[x].name;
+                img.onload = () => URL.revokeObjectURL(img.src);
+                div.appendChild(img);
+                transcript.appendChild(div);
+                transcript.scrollTop = transcript.scrollHeight;
+            }
         }
 
         // Взимаме евентуален въпрос от текстовото поле (ако потребителят е написал нещо)
@@ -391,45 +465,35 @@ function endLocalRecording() {
             textInput.value = "";
         }
 
-        // 1. Показваме миниатюра на снимката в диалога
-        if (transcript) {
-            const div = document.createElement('div');
-            div.className = 'msg user';
-            const img = document.createElement('img');
-            img.src = URL.createObjectURL(file);
-            img.alt = file.name;
-            img.onload = () => URL.revokeObjectURL(img.src);
-            div.appendChild(img);
-            transcript.appendChild(div);
-            transcript.scrollTop = transcript.scrollHeight;
-        }
-
-        // Показваме миниатюрата (и въпроса, ако има такъв) в чата
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            const caption = userQuestion ? `<p>${userQuestion}</p>` : "";
-            appendMessage("user", `<img src="${e.target.result}" alt="Качена снимка">${caption}`);
-        };
-        reader.readAsDataURL(file);
+//        // Показваме миниатюрата (и въпроса, ако има такъв) в чата
+//        const reader = new FileReader();
+//        reader.onload = (e) => {
+//            const caption = userQuestion ? `<p>${userQuestion}</p>` : "";
+//            appendMessage("user", `<img src="${e.target.result}" alt="Качена снимка">${caption}`);
+//        };
+//        reader.readAsDataURL(file);
 
         // Включваме индикатора за зареждане на LLaVA
         setVisionLoading(true, "Зареждане на LLaVA и анализ на снимката...");
 
-        if (imageBtn) imageBtn.disabled = true;
+        if (imageBtn) {
+            imageBtn.disabled = true;
+        }
         const prevState = state ? state.textContent.replace('Статус: ', '') : 'В готовност';
         setState('Анализирам снимката (LLaVA)...');
-        note('Качване на снимка: ' + file.name + ' (при първо пускане LLaVA зарежда ~10 сек.)');
+//        note('Качване на снимка: ' + file.name + ' (при първо пускане LLaVA зарежда ~10 сек.)');
 
         try {
-            const formData = new FormData();
-            formData.append('image', file);
+            let formData = new FormData();
+            for (let x in files) {
+                formData.append('image', files[x]);
+            }
 
             if (userQuestion) {
                 formData.append("prompt", userQuestion);
             }
 
-            console.log(file);
-            console.log(formData);
+//            console.log(formData.getAll());
 
             const result = await fetch('/analyze-image', {
                 method: 'POST',
@@ -489,8 +553,10 @@ function endLocalRecording() {
     }
     imageBtn.addEventListener('click', () => imageInput.click());
     imageInput.addEventListener('change', e => {
-        if (e.target.files[0]) {
-            handleImageUpload(e.target.files[0]);
+        if (e.target.files && e.target.files.length > 0) {
+            console.log(e.target.files);
+            console.log(Array.from(e.target.files));
+            queueImages(Array.from(e.target.files));
             e.target.value = '';
         }
     });
@@ -503,6 +569,18 @@ function endLocalRecording() {
             });
         }
     });
+
+    if (cameraBtn && cameraInput) {
+        cameraBtn.addEventListener('click', () => cameraInput.click());
+        cameraInput.addEventListener('change', e => {
+            if (e.target.files && e.target.files.length > 0) {
+                console.log(e.target.files);
+                console.log(Array.from(e.target.files));
+                queueImages(Array.from(e.target.files));
+                e.target.value = '';
+            }
+        });
+    }
 
     function changeMode(value) {
       const mode = document.getElementById("modeSelect").value;
@@ -637,4 +715,24 @@ function endLocalRecording() {
             alert("Няма достъп до микрофона. Проверете дали сайтът е отворен през HTTPS.");
         }
     }
+
+    document.addEventListener('click', async (e) => {
+    const sendBtn = e.target.closest('#sendImagesBtn');
+    if (sendBtn) {
+        e.preventDefault();
+        if (pendingImages.length === 0) return;
+        const batch = [...pendingImages];
+        pendingImages = [];
+        renderPendingImages();
+        await handleImageUpload(batch);
+        return;
+    }
+
+    const clearImgBtn = e.target.closest('#clearImagesBtn');
+    if (clearImgBtn) {
+        e.preventDefault();
+        pendingImages = [];
+        renderPendingImages();
+    }
+});
 })();

@@ -56,7 +56,7 @@
             -webkit-touch-callout: none; /* Спира контекстното меню на iPhone/Android при задържане */
         }
     </style>
-    <script src="{{ url_for('static', path='../static/js/app.js') }}" defer></script>
+    <script src="{{ url_for('static', path='js/app.js') }}" defer></script>
 </head>
 <body>
     <h1>Voice AI Studio</h1>
@@ -68,8 +68,16 @@
     <div class="controls">
         <button id="startBtn">Старт</button>
         <button id="stopBtn" disabled>Стоп</button>
-        <input type="file" id="imageInput" accept="image/*" hidden>
-        <button id="imageBtn" type="button">📷 Снимка</button>
+        <input type="file" id="imageInput" accept="image/*" multiple style="display:none;">
+        <button id="imageBtn" type="button">🖼️ Снимка</button>
+        <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none;">
+        <button id="cameraBtn" type="button">📸 Камера</button>
+            <!-- Кошница за преглед на избрани/заснети снимки преди изпращане -->
+    <div id="imageTray" style="display:none; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0; padding:8px; border:1px solid #334155; border-radius:8px; background:#0f172a;">
+        <div id="imagePreviewList" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
+        <button id="sendImagesBtn" type="button" style="background:#16a34a; color:#fff;">🚀 Анализирай (0)</button>
+        <button id="clearImagesBtn" type="button">✖ Изчисти</button>
+    </div>
         <select id="modeSelect" aria-label="Избор на режим">
             <option value="">Изберете режим</option>
             <option value="cv">1. Съставяне на CV (HR)</option>
