@@ -46,11 +46,16 @@ class AudioPipeline:
             raise RuntimeError("Whisper моделът не е инициализиран.")
         segments, _ = self.whisper.transcribe(
             audio,
-            beam_size=1,
+            beam_size=8,
             vad_filter=True,
             condition_on_previous_text=False,
             language="bg",
-            initial_prompt=initial_prompt,
+            initial_prompt=(
+                "Разговор на български език с личен AI асистент. "
+                "Често използвани думи и термини: дънна платка, кондензатор, BIOS, програматор, "
+                "видеокарта, Tesla V100, VRAM, Python, FastAPI, GitHub, интервю, сървър, "
+                "домейн, база данни, SQLite, микрофон, снимка, LLaVA, Qwen."
+            ),
         )
         return " ".join(s.text.strip() for s in segments).strip()
 

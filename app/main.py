@@ -270,9 +270,7 @@ async def voice_ws(
         metrics = {}
         try:
             t0 = time.perf_counter()
-            text = await audio_pipeline.transcribe(
-                audio, initial_prompt=handler.stt_prompt
-            )
+            text = await audio_pipeline.transcribe(audio, initial_prompt=handler.stt_prompt)
             metrics["stt_ms"] = round((time.perf_counter() - t0) * 1000, 1)
 
             if ticket != generation or not text:
@@ -314,6 +312,17 @@ async def voice_ws(
             else:
                 metrics["tts_ms"] = 0.0
                 await send_json({"type": "metrics", **metrics})
+
+            await asyncio.to_thread(
+                add_turn,
+                conversation_id,
+                text,
+                reply_text,
+                mode=mode,
+                stt_ms=metrics.get("stt_ms", 0.0),
+                llm_ms=metrics.get("llm_ms", 0.0),
+                tts_ms=metrics.get("tts_ms", 0.0),
+            )
 
         except asyncio.CancelledError:
             raise
@@ -367,6 +376,18 @@ async def voice_ws(
                 metrics["tts_ms"] = 0.0
                 await send_json({"type": "metrics", **metrics})
 
+            await asyncio.to_thread(
+                add_turn,
+                conversation_id,
+                "[Изображение]",
+                reply_text,
+                mode=mode,
+                image_description=desc,
+                llm_ms=metrics.get("llm_ms", 0.0),
+                tts_ms=metrics.get("tts_ms", 0.0),
+            )
+
+
         except asyncio.CancelledError:
             raise
         except (ValidationError, Exception) as exc:
@@ -410,6 +431,37 @@ async def voice_ws(
                         ticket = generation
                         await send_json({"type": "processing"})
                         task = asyncio.create_task(process_image_context(desc, ticket))
+                elif cmd_type == "text_message":
+                    user_msg = (cmd.get("text") or "").strip()
+                    if user_msg:
+                        generation += 1
+                        if task and not task.done():
+                            task.cancel()
+                        ticket = generation
+                        await send_json({"type": "processing"})
+
+                        async def process_text_turn(msg: str, t_id: int):
+                            t1 = time.perf_counter()
+                            res = await handler.process_turn(msg)
+                            llm_ms = round((time.perf_counter() - t1) * 1000, 1)
+                            if t_id != generation:
+                                return
+                            reply = res.get("answer", "")
+                            await send_json(
+                                {"type": "state", "mode": mode, "data": res.get("data", {}), "answer": reply})
+                            if reply and handler.speak_reply:
+                                t2 = time.perf_counter()
+                                mp3 = await audio_pipeline.synthesize(reply)
+                                tts_ms = round((time.perf_counter() - t2) * 1000, 1)
+                                await send_json({"type": "metrics", "stt_ms": 0.0, "llm_ms": llm_ms, "tts_ms": tts_ms})
+                                if mp3:
+                                    async with send_lock:
+                                        await websocket.send_json({"type": "audio", "mime": "audio/mpeg"})
+                                        await websocket.send_bytes(mp3)
+                            await asyncio.to_thread(add_turn, conversation_id, msg, reply, mode=mode, llm_ms=llm_ms)
+
+                        task = asyncio.create_task(process_text_turn(user_msg, ticket))
+
                 continue
 
             payload = message.get("bytes")
@@ -441,7 +493,7 @@ async def voice_ws(
                     utterance.append(frame)
 
                 if has_speech and (
-                    silent_frames >= 35 or len(utterance) * FRAME >= RATE * MAX_SECONDS
+                    silent_frames >= 60 or len(utterance) * FRAME >= RATE * MAX_SECONDS
                 ):
                     valid = speech_frames >= 6
                     audio = (

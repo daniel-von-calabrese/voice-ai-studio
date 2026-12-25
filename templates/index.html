@@ -72,12 +72,15 @@
         <button id="imageBtn" type="button">🖼️ Снимка</button>
         <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none;">
         <button id="cameraBtn" type="button">📸 Камера</button>
-            <!-- Кошница за преглед на избрани/заснети снимки преди изпращане -->
-    <div id="imageTray" style="display:none; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0; padding:8px; border:1px solid #334155; border-radius:8px; background:#0f172a;">
-        <div id="imagePreviewList" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
-        <button id="sendImagesBtn" type="button" style="background:#16a34a; color:#fff;">🚀 Анализирай (0)</button>
-        <button id="clearImagesBtn" type="button">✖ Изчисти</button>
-    </div>
+        <input type="text" id="textInput" placeholder="Напиши съобщение или въпрос към снимка..." style="flex:1; min-width:220px; padding:8px; border-radius:6px;">
+        <button id="sendTextBtn" type="button">✉️ Изпрати</button>
+
+        <!-- Кошница за преглед на избрани/заснети снимки преди изпращане -->
+        <div id="imageTray" style="display:none; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0; padding:8px; border:1px solid #334155; border-radius:8px; background:#0f172a;">
+            <div id="imagePreviewList" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
+            <button id="sendImagesBtn" type="button" style="background:#16a34a; color:#fff;">🚀 Анализирай (0)</button>
+            <button id="clearImagesBtn" type="button">✖ Изчисти</button>
+        </div>
         <select id="modeSelect" aria-label="Избор на режим">
             <option value="">Изберете режим</option>
             <option value="cv">1. Съставяне на CV (HR)</option>
