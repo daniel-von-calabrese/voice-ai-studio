@@ -168,9 +168,25 @@ class TranscriberMode(Mode):
     def __init__(self, client: AsyncOpenAI, model_name: str):
         super().__init__(client, model_name)
         self.stt_prompt = "Извършете транскрипция на разговор."
+        self.system_prompt = (
+            "Ти си асистент за синтезирано резюмиране на български език. "
+            "Не преписвай всички детайли и точки от текста поред — обобщи най-важната същност "
+            "и крайния извод в максимум 2 до 3 кратки, естествени изречения, подходящи за четене на глас. "
+            "Не използвай Markdown символи като звездички (**), тирета или списъци."
+        )
 
     async def process_turn(self, text: str) -> dict[str, Any]:
-        return {"data": text}
+        messages = [
+            {"role": "system", "content": self.system_prompt},
+            {"role": "user", "content": text},
+        ]
+        response = await self.client.chat.completions.create(
+            model=self.model_name,
+            messages=messages,
+            temperature=0.3,
+        )
+        summary = (response.choices[0].message.content or "").strip()
+        return {"answer": summary, "data": text}
 
 
 # Регистър на режимите

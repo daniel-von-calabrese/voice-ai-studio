@@ -22,6 +22,18 @@
         pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85rem; color: #38bdf8; }
         #log { white-space: pre-wrap; overflow-wrap: anywhere; background: #1e293b; border: 1px solid #334155; padding: 1rem; border-radius: 8px; min-height: 7rem; font-size: 0.85rem; color: #cbd5e1; }
         #status { margin-bottom: 1rem; font-size: 0.9rem; color: #94a3b8; }
+        #textInput {
+            flex-grow: 1;
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            border-radius: 25px;
+            padding: 12px 20px;
+            color: var(--text-color-light);
+            font-size: 1rem;
+            outline: none;
+            transition: all 0.2s ease-in-out;
+            box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.2);
+        }
         .vision-status {
             display: flex;
             align-items: center;
@@ -84,6 +96,10 @@
             color: white;
             cursor: pointer;
         }
+        .msg.user {
+            background-color: #004060;
+            align-self: flex-end;
+        }
         .msg.user .chat-image {
             display: inline-block;
             width: 120px;
@@ -93,10 +109,12 @@
             border-radius: 8px;
             vertical-align: top;
         }
-
         .msg.user p {
             margin: 8px 4px 4px;
             white-space: pre-wrap;
+        }
+        .message-input-container {
+            display: flex;
         }
 
     </style>
@@ -131,7 +149,7 @@
         <!-- Тук се появяват миниатюрите при Ctrl+V или избор на файл, преди да натиснеш Изпрати -->
         <div id="pendingAttachments" class="pending-attachments"></div>
         <div class="message-input-container">
-            <textarea id="textInput" placeholder="Напиши съобщение или пейстни снимка (Ctrl+V)..."></textarea>
+            <textarea id="textInput" rows="5" cols="40" placeholder="Напиши съобщение или пейстни снимка (Ctrl+V)..."></textarea>
             <button id="sendBtn" type="button">Изпрати</button>
         </div>
     </div>
