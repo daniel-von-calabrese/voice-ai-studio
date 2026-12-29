@@ -35,9 +35,6 @@ def test_transcribe_file(monkeypatch):
 
 def test_websocket_mode():
     with client.websocket_connect("/ws/voice?mode=cv") as ws:
-        history_msg = ws.receive_json()
-        assert history_msg["type"] == "history"
-
         # 1. Първото съобщение от сървъра винаги е "ready"
         ready_msg = ws.receive_json()
         assert ready_msg["type"] == "ready"
@@ -68,8 +65,6 @@ def test_sqlite_wal_and_tables():
     assert len(tables) >= 2
 
 
-# @patch("app.main.analyze_image", return_value="Тестово описание на дънна платка с PCIe слотове.")
-# def test_analyze_image(mock_llava):
 def test_analyze_image():
     """Тества /analyze-image, инференцията с мокнат LLaVA и повторния отговор от RAM кеша."""
     from unittest.mock import AsyncMock, MagicMock, patch
@@ -115,3 +110,53 @@ def test_analyze_image():
         assert body2["cached"] is True
         assert body2["description"] == body1["description"]
         assert mock_get_llava.call_count == 1
+
+
+def test_ocr_skips_llava(monkeypatch):
+    from app.main import vision_cache
+    vision_cache.clear()
+    text = "qwen3-coder:30b 18 GB 6 months ago " * 3
+    monkeypatch.setattr("app.main.run_ocr", lambda _: text)
+
+    with patch("app.main.get_llava") as get_llava:
+        resp = client.post(
+            "/analyze-image",
+            files={"image": ("a.png", _create_dummy_png(), "image/png")},
+        )
+    assert resp.json()["description"] == text
+    get_llava.assert_not_called()
+
+
+def test_image_context_with_question(monkeypatch):
+    import threading
+    saved, done, prompts = [], threading.Event(), []
+
+    class FakeHandler:
+        speak_reply = False
+
+        async def process_turn(self, text):
+            prompts.append(text)
+            return {"data": {}, "answer": "18 GB"}
+
+    def fake_add_turn(*args, **kwargs):
+        saved.append(args)
+        done.set()
+
+    monkeypatch.setattr(mode_registry, "create_handler", lambda *a, **k: FakeHandler())
+    monkeypatch.setattr("app.main.get_or_create_conversation", lambda *a: None)
+    monkeypatch.setattr("app.main.add_turn", fake_add_turn)
+
+    with client.websocket_connect("/ws/voice?mode=cv") as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({
+            "type": "image_context",
+            "description": "qwen3-coder:30b 18 GB",
+            "thumbnail": "data:image/jpeg;base64,AAA",
+            "question": "Колко е голям?",
+        })
+        assert ws.receive_json()["type"] == "processing"
+        assert ws.receive_json()["answer"] == "18 GB"
+        assert done.wait(5)
+
+    assert "Колко е голям?" in prompts[0]
+    assert saved[0][1] == "data:image/jpeg;base64,AAA|||Колко е голям?"

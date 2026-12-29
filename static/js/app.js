@@ -2,6 +2,19 @@ let mediaRecorder = null;
 let recordedChunks = [];
 let recordingUrl = null;
 let recordingStartedAt = 0;
+const uploadedThumbnails = [];
+let pendingImages = [];
+let isSending = false;
+
+function readFileAsDataURL(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+    });
+}
+
 
 function beginLocalRecording(stream) {
     recordedChunks = [];
@@ -94,8 +107,8 @@ function endLocalRecording() {
         transcript = root.querySelector('#transcript'),
         cvOutput = root.querySelector('#cvOutput'),
         cvLegacy = root.querySelector('#cv');
-        const textInputEl = document.getElementById('textInput');
-        const sendTextBtnEl = document.getElementById('sendTextBtn');
+        const textInput = document.getElementById('textInput');
+        const sendBtn = document.getElementById('sendBtn');
 
     function note(s) {
         if (!log) return;
@@ -107,13 +120,23 @@ function endLocalRecording() {
         state.textContent = 'Статус: ' + s;
     }
 
-    function appendMessage(role, text) {
-        if (!transcript || !text) return;
+    function appendMessage(sender, text, isHtml = false) {
+        const messagesBox = document.getElementById('transcript');
+        if (!messagesBox) return;
+
         const div = document.createElement('div');
-        div.className = `msg ${role}`;
-        div.textContent = text;
-        transcript.appendChild(div);
-        transcript.scrollTop = transcript.scrollHeight;
+        div.className = `msg ${sender}`;
+
+        if (isHtml) {
+            div.innerHTML = text;
+        } else {
+            div.textContent = text;
+        }
+
+        messagesBox.appendChild(div);
+        messagesBox.scrollTop = messagesBox.scrollHeight;
+
+        return div;
     }
 
     function updateCvDisplay(data) {
@@ -149,7 +172,7 @@ function endLocalRecording() {
         return out;
     }
 
-    function ensureSocketConnected() {
+    function openSocket() {
         if (socket && socket.readyState === WebSocket.OPEN) {
             return Promise.resolve();
         }
@@ -187,11 +210,6 @@ function endLocalRecording() {
                 }
 
                 const m = JSON.parse(e.data);
-                if (m.type === "history" && m.turns) {
-                    renderHistory(m.turns);
-                    return;
-                }
-
                 switch (m.type) {
                     case 'state':
                     case 'cv':
@@ -237,6 +255,12 @@ function endLocalRecording() {
         });
     }
 
+    let connecting = null;
+    function ensureSocketConnected() {
+        connecting ||= openSocket().finally(() => { connecting = null; });
+        return connecting;
+    }
+
     async function begin() {
         start.disabled = true;
         try {
@@ -267,134 +291,64 @@ function endLocalRecording() {
             source.connect(processor);
             processor.connect(context.destination);
 
-            // Когато отваряте WebSocket връзката, подайте ?cid=...
-            const conversationId = getOrCreateConversationId();
-//            const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-//            const ws = new WebSocket(`${wsProtocol}//${window.location.host}/ws/voice?cid=${encodeURIComponent(conversationId)}`);
-
             await ensureSocketConnected();
             stop.disabled = false;
             setState('Слушам (16 kHz PCM)');
-
-//            const wsProtocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
-//            const selectedMode = localStorage.getItem("currentMode") ? localStorage.getItem("currentMode") : 'cv';
-//            console.log(`${wsProtocol}${location.host}/ws/voice?mode=${selectedMode}&cid=${encodeURIComponent(conversationId)}`);
-//            socket = new WebSocket(`${wsProtocol}${location.host}/ws/voice?mode=${selectedMode}&cid=${encodeURIComponent(conversationId)}`);
-//            socket.binaryType = 'blob';
-//
-//            socket.onopen = () => {
-//                stop.disabled = false;
-//                setState('Слушам (16 kHz PCM)');
-//                note('Връзката със сървъра е установена.');
-//            };
-
-//            function renderHistory(turns) {
-//                if (!Array.isArray(turns) || turns.length === 0) return;
-//
-//                // Изчистваме чата преди да заредим историята (за да не се дублира при реконект)
-//                const chatBox = document.getElementById("chatBox"); // или ID-то на вашия контейнер за съобщения
-//                if (chatBox) chatBox.innerHTML = "";
-//
-//                turns.forEach((turn) => {
-//                    if (turn.user_text) {
-//                        // Тук ползвайте вашата функция за добавяне на съобщение (напр. appendMessage / addMessage)
-//                        appendMessage("user", turn.user_text);
-//                    }
-//                    if (turn.assistant_text) {
-//                        appendMessage("assistant", turn.assistant_text);
-//                    }
-//                });
-//            }
-
-//            socket.onmessage = async e => {
-//                if (e.data instanceof Blob) {
-//                    if (expectAudio) {
-//                        expectAudio = false;
-//                        silencePlayback();
-//                        const mp3Blob = new Blob([e.data], { type: 'audio/mpeg' });
-//                        const url = URL.createObjectURL(mp3Blob);
-//                        player = new Audio(url);
-//                        player.onended = () => URL.revokeObjectURL(url);
-//                        player.onerror = (e) => {
-//                                if (!player.getAttribute("src") || !player.error) {
-//                                    return;
-//                                }
-//
-//                            const errCode = player.error?.code;
-//                            const errMsg = player.error?.message || "Неизвестна аудио грешка";
-//                            console.error("Грешка при възпроизвеждане на аудио:", errCode, errMsg);
-//                        }
-//
-//                        try {
-//                            await player.play();
-//                        } catch (err) {
-//                            note('Натисни страницата за разрешаване на звук: ' + err.message);
-//                        }
-//                    }
-//                    return;
-//                }
-
-                let m = JSON.parse(e.data);
-                if (m.type === "ready") {
-                    // Зареждаме историята от SQLite веднага при свързване!
-                    if (m.history) {
-                        renderHistory(m.history);
-                    }
-                }
-
-                switch (m.type) {
-                    case 'state':
-                    case 'cv':
-                        updateCvDisplay(m.data);
-                        if (m.answer) {
-                            appendMessage('assistant', m.answer);
-                            note('Асистент: ' + m.answer);
-                        }
-                        break;
-                    case 'transcript':
-                        appendMessage('user', m.text);
-                        note('Разпознато: ' + m.text);
-                        break;
-                    case 'audio':
-                        expectAudio = true;
-                        break;
-                    case 'speech_start':
-                        silencePlayback();
-                        note('Засечена реч');
-                        break;
-                    case 'processing':
-                        setState('Обработвам...');
-                        break;
-                    case 'metrics':
-                        note('STT ' + m.stt_ms + ' ms / LLM ' + m.llm_ms + ' ms / TTS ' + m.tts_ms + ' ms');
-                        setState('Слушам');
-                        break;
-                    case 'error':
-                        note('Грешка: ' + m.message);
-                        setState('Грешка');
-                        break;
-                    default:
-                        note(m.type);
-                }
-            };
-
-            socket.onerror = () => note('WebSocket проблем');
-            socket.onclose = (event) => {
-                console.log('WebSocket затворен:', event.code, event.reason);
-                setState('WebSocket прекъснат');
-            };
         } catch (e) {
             note('Старт неуспешен: ' + e.message);
             end();
         }
     }
 
-    function renderHistory(turns) {
-        if (!Array.isArray(turns) || turns.length === 0) return;
-        turns.forEach((turn) => {
-            if (turn.user_text) {
-                appendMessage("user", turn.user_text);
+    async function loadHistory() {
+        const conversationId = getOrCreateConversationId();
+
+        try {
+            const response = await fetch(
+                `/api/history/${encodeURIComponent(conversationId)}`
+            );
+
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
             }
+
+            const data = await response.json();
+
+            console.log(data);
+            console.log(data.turns);
+
+            renderHistory(data.turns || []);
+        } catch (error) {
+            console.error("Грешка при зареждане на историята:", error);
+        }
+    }
+
+    // TODO Move all eventListeners on one place !!!
+    document.addEventListener("DOMContentLoaded", async () => {
+        await loadHistory();
+
+        await ensureSocketConnected();
+    });
+
+    function renderHistory(turns) {
+        console.log(turns);
+        const currentConversationId = getOrCreateConversationId();
+        const messagesBox = document.getElementById('transcript') || transcript;
+
+        if (!Array.isArray(turns) || turns.length === 0) return;
+        const key = `img_thumbs_${currentConversationId}`;
+        const savedThumbs = JSON.parse(localStorage.getItem(key) || '[]');
+        let thumbIndex = 0;
+        turns.forEach((turn) => {
+            if (turn.user_text?.startsWith('data:image/')) {
+                const parts = turn.user_text.split('|||');
+                const thumbs = parts.filter(p => p.startsWith('data:image/'));
+                const caption = parts.filter(p => !p.startsWith('data:image/')).join('|||');
+                renderUserMessage(thumbs, caption);
+            } else if (turn.user_text) {
+                appendMessage('user', turn.user_text);
+            }
+
             if (turn.assistant_text) {
                 appendMessage("assistant", turn.assistant_text);
             }
@@ -469,170 +423,63 @@ function endLocalRecording() {
         if (log) {
             log.textContent = '';
         }
+        const currentConversationId = getOrCreateConversationId();
+        localStorage.removeItem(`img_thumbs_${currentConversationId}`);
         updateCvDisplay({});
         note('Интерфейсът е изчистен.');
     }
 
-    let pendingImages = [];
-
-    function renderPendingImages() {
-        const tray = document.getElementById('imageTray');
-        const list = document.getElementById('imagePreviewList');
-        const sendBtn = document.getElementById('sendImagesBtn');
-        if (!tray || !list || !sendBtn) return;
-
-        list.innerHTML = '';
-        if (pendingImages.length === 0) {
-            tray.style.display = 'none';
-            return;
-        }
-
-        tray.style.display = 'flex';
-        sendBtn.textContent = `🚀 Анализирай (${pendingImages.length})`;
-
-        pendingImages.forEach((file, idx) => {
-            const wrap = document.createElement('div');
-            wrap.style.position = 'relative';
-            wrap.style.display = 'inline-block';
-
-            const img = document.createElement('img');
-            img.src = URL.createObjectURL(file);
-            img.alt = file.name;
-            img.style.width = '72px';
-            img.style.height = '72px';
-            img.style.objectFit = 'cover';
-            img.style.borderRadius = '6px';
-            img.onload = () => URL.revokeObjectURL(img.src);
-
-            const del = document.createElement('button');
-            del.type = 'button';
-            del.textContent = '×';
-            del.style.cssText = 'position:absolute; top:-4px; right:-4px; width:20px; height:20px; padding:0; border-radius:50%; background:#dc2626; color:#fff; font-size:12px; line-height:1;';
-            del.onclick = () => {
-                pendingImages.splice(idx, 1);
-                renderPendingImages();
-            };
-
-            wrap.appendChild(img);
-            wrap.appendChild(del);
-            list.appendChild(wrap);
-        });
-    }
-
-    function queueImages(filesOrFile) {
-        const files = Array.isArray(filesOrFile) ? filesOrFile : [filesOrFile];
-        const valid = files.filter(f => f && f.type && f.type.startsWith('image/'));
-        if (valid.length === 0) return;
-
-        pendingImages.push(...valid);
-        renderPendingImages();
-        note(`Добавени снимки в кошницата: ${valid.length} (общо ${pendingImages.length})`);
-    }
-
-    async function handleImageUpload(files) {
-
-        for (let x in files) {
-            if (!files[x] || !files[x].type.startsWith("image/")) {
-                return;
-            }
-
-            // 1. Показваме миниатюра на снимката в диалога
-            if (transcript) {
-                const div = document.createElement('div');
-                div.className = 'msg user';
-                const img = document.createElement('img');
-                img.src = URL.createObjectURL(files[x]);
-                img.alt = files[x].name;
-                img.onload = () => URL.revokeObjectURL(img.src);
-                div.appendChild(img);
-                transcript.appendChild(div);
-                transcript.scrollTop = transcript.scrollHeight;
-            }
-        }
-
-        // Взимаме евентуален въпрос от текстовото поле (ако потребителят е написал нещо)
-        const textInput = document.getElementById("textInput") || document.getElementById("messageInput");
-        const userQuestion = textInput ? textInput.value.trim() : "";
-        if (textInput && userQuestion) {
-            textInput.value = "";
-        }
-
-//        // Показваме миниатюрата (и въпроса, ако има такъв) в чата
-//        const reader = new FileReader();
-//        reader.onload = (e) => {
-//            const caption = userQuestion ? `<p>${userQuestion}</p>` : "";
-//            appendMessage("user", `<img src="${e.target.result}" alt="Качена снимка">${caption}`);
-//        };
-//        reader.readAsDataURL(file);
-
-        // Включваме индикатора за зареждане на LLaVA
-        setVisionLoading(true, "Зареждане на LLaVA и анализ на снимката...");
-
-        if (imageBtn) {
-            imageBtn.disabled = true;
-        }
-        const prevState = state ? state.textContent.replace('Статус: ', '') : 'В готовност';
-        setState('Анализирам снимката (LLaVA)...');
-//        note('Качване на снимка: ' + file.name + ' (при първо пускане LLaVA зарежда ~10 сек.)');
-
+    async function handleImageUpload(files, question, thumbs) {
+        setVisionLoading(true, 'Анализирам изображенията...');
+        setState('Анализирам снимките...');
         try {
-            const validFiles = Array.isArray(files) ? files : [files];
             const descriptions = [];
-
-            for (let i = 0; i < validFiles.length; i++) {
+            for (let i = 0; i < files.length; i++) {
                 const formData = new FormData();
-                formData.append('image', validFiles[i]);
-                if (userQuestion) {
-                    formData.append('prompt', userQuestion);
-                }
+                formData.append('image', files[i]);   // prompt-ът е OCR default-ът на сървъра
 
-                const result = await fetch('/analyze-image', {
-                    method: 'POST',
-                    body: formData
-                });
-
-                if (!result.ok) {
-                    const errData = await result.json().catch(() => ({}));
-                    throw new Error(errData.detail || `HTTP ${result.status}`);
+                const response = await fetch('/analyze-image', { method: 'POST', body: formData });
+                if (!response.ok) {
+                    const err = await response.json().catch(() => ({}));
+                    throw new Error(err.detail || `HTTP ${response.status}`);
                 }
-
-                const data = await result.json();
-                const desc = (data.description || '').trim();
-                if (desc) {
-                    descriptions.push(validFiles.length > 1 ? `[Снимка ${i + 1}]: ${desc}` : desc);
-                }
+                const text = ((await response.json()).description || '').trim();
+                if (text) descriptions.push(`[Снимка ${i + 1}]: ${text}`);
             }
+            if (!descriptions.length) throw new Error('Празен резултат от анализа');
 
-            const description = descriptions.join('\n\n');
-            note('LLaVA анализ готов.');
-
-            if (description) {
-                const finalContext = userQuestion
-                    ? `${description}\n\nВъпрос от потребителя: ${userQuestion}`
-                    : description;
-
-                // Отваряме WebSocket автоматично, ако микрофонът не е стартиран
-                await ensureSocketConnected();
-
-                if (socket && socket.readyState === WebSocket.OPEN) {
-                    socket.send(JSON.stringify({
-                        type: 'image_context',
-                        description: finalContext
-                    }));
-                    setState('Обработвам...');
-                } else {
-                    appendMessage('assistant', description);
-                    setState(prevState);
-                }
-            }
-        } catch (err) {
-            note('Грешка при анализ на снимка: ' + err.message);
+            await ensureSocketConnected();
+            socket.send(JSON.stringify({
+                type: 'image_context',
+                description: descriptions.join('\n\n'),
+                thumbnail: thumbs.join('|||'),
+                question
+            }));
+            setState('Обработвам...');
+            return true;
+        } catch (error) {
+            console.error(error);
+            note('Грешка: ' + error.message);
             setState('Грешка');
+            return false;
         } finally {
             setVisionLoading(false);
-            if (imageBtn) {
-                imageBtn.disabled = false;
-            }
+        }
+    }
+
+    function renderUserMessage(thumbs, text) {
+        const message = appendMessage('user', '');
+        for (const src of thumbs) {
+            const img = document.createElement('img');
+            img.src = src;
+            img.alt = 'Прикачено изображение';
+            img.className = 'chat-image';
+            message.appendChild(img);
+        }
+        if (text) {
+            const p = document.createElement('p');
+            p.textContent = text;
+            message.appendChild(p);
         }
     }
 
@@ -644,15 +491,6 @@ function endLocalRecording() {
     if (clearBtn) {
         clearBtn.addEventListener('click', clearAll);
     }
-    imageBtn.addEventListener('click', () => imageInput.click());
-    imageInput.addEventListener('change', e => {
-        if (e.target.files && e.target.files.length > 0) {
-            console.log(e.target.files);
-            console.log(Array.from(e.target.files));
-            queueImages(Array.from(e.target.files));
-            e.target.value = '';
-        }
-    });
 
     document.addEventListener("DOMContentLoaded", () => {
         const modeSelect = document.getElementById("modeSelect");
@@ -661,24 +499,20 @@ function endLocalRecording() {
                 changeMode(event.target.value);
             });
         }
+
+        if (typeof ensureSocketConnected === "function") {
+            ensureSocketConnected();
+        }
     });
 
-    if (cameraBtn && cameraInput) {
-        cameraBtn.addEventListener('click', () => cameraInput.click());
-        cameraInput.addEventListener('change', e => {
-            if (e.target.files && e.target.files.length > 0) {
-                console.log(e.target.files);
-                console.log(Array.from(e.target.files));
-                queueImages(Array.from(e.target.files));
-                e.target.value = '';
-            }
-        });
-    }
-
     function changeMode(value) {
-      const mode = document.getElementById("modeSelect").value;
-      // Save the mode in localStorage or send it to backend
-      localStorage.setItem("currentMode", mode);
+        if (socket) {
+            socket.onclose = null;   // старият socket да не нулира новия
+            socket.close();
+            socket = null;
+        }
+        connecting = null;
+        ensureSocketConnected();
     }
 
     function getOrCreateConversationId() {
@@ -694,24 +528,6 @@ function endLocalRecording() {
         }
         return cid;
     }
-
-    document.addEventListener("paste", (event) => {
-        const items = event.clipboardData?.items;
-        if (!items) {
-            return;
-        }
-
-        for (const item of items) {
-            if (item.type.startsWith("image/")) {
-                const file = item.getAsFile();
-                if (file) {
-                    event.preventDefault();
-                    handleImageUpload(file);
-                    break;
-                }
-            }
-        }
-    });
 
     // 1. Автоматичен избор на поддържан аудио формат (Chrome/Android -> webm, iPhone/Safari -> mp4)
     function getSupportedMimeType() {
@@ -809,53 +625,189 @@ function endLocalRecording() {
         }
     }
 
-    document.addEventListener('click', async (e) => {
-    const sendBtn = e.target.closest('#sendImagesBtn');
-    if (sendBtn) {
-        e.preventDefault();
-        if (pendingImages.length === 0) return;
-        const batch = [...pendingImages];
-        pendingImages = [];
-        renderPendingImages();
-        await handleImageUpload(batch);
-        return;
-    }
-
-    const clearImgBtn = e.target.closest('#clearImagesBtn');
-    if (clearImgBtn) {
-        e.preventDefault();
-        pendingImages = [];
-        renderPendingImages();
-    }
-
-    async function sendTextMessage() {
-        const input = document.getElementById('textInput');
-        if (!input) return;
-        const txt = input.value.trim();
-        if (!txt) return;
-
-        // 1. Изчистваме полето и рисуваме балончето на потребителя веднага
-        input.value = '';
-        appendMessage('user', txt);
-
-        await ensureSocketConnected();
-        if (socket && socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify({ type: 'text_message', text: txt }));
-            setState('Обработвам...');
+    function saveImageThumb(convId, dataUrl) {
+        if (!convId || !dataUrl) return;
+        const key = `img_thumbs_${convId}`;
+        const list = JSON.parse(localStorage.getItem(key) || '[]');
+        list.push(dataUrl);
+        try {
+            localStorage.setItem(key, JSON.stringify(list));
+        } catch (e) {
+            console.warn('localStorage is full, clearing old miniatures:', e);
+            localStorage.removeItem(key);
         }
     }
 
-    if (sendTextBtnEl) {
-        sendTextBtnEl.addEventListener('click', sendTextMessage);
-    }
-    if (textInputEl) {
-        textInputEl.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                sendTextMessage();
-            }
+    function createLightThumbnail(file, maxWidth = 240) {
+        return new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const img = new Image();
+                img.onload = () => {
+                    const scale = Math.min(1, maxWidth / img.width);
+                    const canvas = document.createElement('canvas');
+                    canvas.width = Math.round(img.width * scale);
+                    canvas.height = Math.round(img.height * scale);
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                    resolve(canvas.toDataURL('image/jpeg', 0.75));
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
         });
     }
 
-});
+    function renderPendingImages() {
+        const box = document.getElementById('pendingAttachments');
+        if (!box) return;
+
+        box.innerHTML = '';
+        box.style.display = pendingImages.length ? 'flex' : 'none';
+
+        pendingImages.forEach((file, index) => {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'pending-thumb';
+
+            const img = document.createElement('img');
+            const url = URL.createObjectURL(file);
+
+            img.src = url;
+            img.alt = file.name || 'Изображение';
+
+            img.onload = () => URL.revokeObjectURL(url);
+            img.onerror = () => URL.revokeObjectURL(url);
+
+            const removeBtn = document.createElement('button');
+            removeBtn.type = 'button';
+            removeBtn.className = 'remove-btn';
+            removeBtn.textContent = '×';
+
+            removeBtn.addEventListener('click', () => {
+                pendingImages.splice(index, 1);
+                renderPendingImages();
+            });
+
+            wrapper.appendChild(img);
+            wrapper.appendChild(removeBtn);
+            box.appendChild(wrapper);
+        });
+    }
+
+    function addPendingImages(files) {
+        const list = Array.from(files || []);
+
+        const valid = list.filter(file =>
+            file instanceof File &&
+            file.type.startsWith('image/')
+        );
+
+        if (!valid.length) return;
+
+        pendingImages.push(...valid);
+        renderPendingImages();
+        textInput.focus();
+    }
+
+    // Поставяне на изображение с Ctrl+V
+    textInput.addEventListener('paste', event => {
+        const files = [];
+
+        for (const item of event.clipboardData?.items || []) {
+            if (item.kind === 'file' &&
+                item.type.startsWith('image/')) {
+
+                const file = item.getAsFile();
+
+                if (file) files.push(file);
+            }
+        }
+
+        if (files.length) {
+            event.preventDefault();
+            addPendingImages(files);
+        }
+    });
+
+    // Избор от бутона за изображения
+    imageBtn.addEventListener('click', () => {
+        imageInput.click();
+    });
+
+    imageInput.addEventListener('change', event => {
+        addPendingImages(event.target.files);
+        event.target.value = '';
+    });
+
+    // Избор от камера
+    if (cameraBtn && cameraInput) {
+        cameraBtn.addEventListener('click', () => {
+            cameraInput.click();
+        });
+
+        cameraInput.addEventListener('change', event => {
+            addPendingImages(event.target.files);
+            event.target.value = '';
+        });
+    }
+
+    async function sendMessage() {
+        if (isSending) return;
+
+        const text = textInput.value.trim();
+        const files = [...pendingImages];
+
+        if (!text && files.length === 0) return;
+
+        isSending = true;
+        sendBtn.disabled = true;
+
+        try {
+            if (files.length > 0) {
+                const thumbs = await Promise.all(files.map(f => createLightThumbnail(f)));
+                if (!await handleImageUpload(files, text, thumbs)) return;
+
+                renderUserMessage(thumbs, text);
+                pendingImages = pendingImages.filter(f => !files.includes(f));
+                renderPendingImages();
+                textInput.value = '';
+            } else {
+                await ensureSocketConnected();
+
+                if (!socket || socket.readyState !== WebSocket.OPEN) {
+                    throw new Error('Няма WebSocket връзка');
+                }
+
+                socket.send(JSON.stringify({
+                    type: 'text_message',
+                    text: text
+                }));
+
+                appendMessage('user', text);
+                textInput.value = '';
+                setState('Обработвам...');
+            }
+
+        } catch (error) {
+            console.error(error);
+            note('Грешка при изпращане: ' + error.message);
+
+        } finally {
+            isSending = false;
+            sendBtn.disabled = false;
+        }
+    }
+
+    sendBtn.addEventListener('click', sendMessage);
+
+    textInput.addEventListener('keydown', event => {
+        if (event.key === 'Enter' &&
+            !event.shiftKey &&
+            !event.isComposing) {
+
+            event.preventDefault();
+            sendMessage();
+        }
+    });
+
 })();

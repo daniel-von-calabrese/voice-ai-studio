@@ -1,9 +1,11 @@
 import pytest
-from app.modes.registry import (
+from app.modes.modes_registry import (
     AssistantMode,
     CoachMode,
     CVMode,
     TranscriberMode,
+)
+from app.modes.registry import (
     create_mode_handler,
 )
 from openai import AsyncOpenAI
@@ -38,7 +40,7 @@ def test_cv_mode_reset(mock_client):
     # Проверка, че се изчисти състоянието
 
 
-def test_mode_reset_base():
+def test_mode_reset_base(mock_client):
     # Тестване на базовия reset метод
     handler = create_mode_handler("coach", mock_client, "qwen3:14b-q8_0")
     handler.reset()  # Трябва да не хвърля грешка

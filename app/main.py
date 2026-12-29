@@ -1,4 +1,5 @@
 import asyncio
+import traceback
 import gc
 import hashlib
 import json
@@ -7,15 +8,18 @@ import sys
 import os
 import tempfile
 import time
+from builtins import print
 from collections import OrderedDict
 import uuid
-from http.client import HTTPException
 from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Annotated
+import threading
+import webbrowser
 
 from app.optimization import check_and_prepare_v100
-from PIL import Image
+import pytesseract
+from PIL import Image, ImageOps
 from transformers import AutoProcessor, BitsAndBytesConfig, LlavaProcessor, LlavaForConditionalGeneration
 
 import httpx
@@ -30,7 +34,9 @@ from fastapi import (
     UploadFile,
     WebSocket,
     WebSocketDisconnect,
+    HTTPException,
 )
+from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from openai import AsyncOpenAI
@@ -46,6 +52,7 @@ from app.db import (
     get_or_create_conversation,
     get_recent_turns,
     update_conversation_mode,
+    Turn,
 )
 
 logging.basicConfig(
@@ -60,8 +67,8 @@ MAX_SECONDS = 22
 LLM_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:14b-q8_0")
 MODEL_ID = "llava-hf/llava-1.5-7b-hf"
 
-# --- Конфигурация за LLaVA VRAM и кеш ---
-LLAVA_IDLE_TIMEOUT = 300  # секунди (5 минути) преди автоматично разтоварване
+# --- Config LLaVA VRAM and cache ---
+LLAVA_IDLE_TIMEOUT = 300
 VISION_CACHE_MAX_SIZE = 50
 
 ml_models: dict = {}
@@ -76,6 +83,19 @@ llm_client = AsyncOpenAI(
     api_key="ollama",
     timeout=90,
 )
+
+
+pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+
+
+def run_ocr(image_bytes: bytes) -> str:
+    img = Image.open(BytesIO(image_bytes)).convert("L")
+    if np.asarray(img).mean() < 128:      # тъмна конзола -> черен текст на бял фон
+        img = ImageOps.invert(img)
+    img = img.resize((img.width * 3, img.height * 3), Image.LANCZOS)
+    return pytesseract.image_to_string(
+        img, lang="eng+bul", config="--psm 6 -c preserve_interword_spaces=1"
+    ).strip()
 
 
 async def unload_llava_model() -> bool:
@@ -134,7 +154,7 @@ async def llava_idle_watchdog():
 # Automatic start-up model handler
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # 1. Wait for llama-server to load Qwen3-14B before VRAM check
+    # 1. Wait for llama-server to load the model before VRAM check
     llama_base = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1").replace("/v1/", "")
     await wait_for_llama_server(base_url=llama_base, timeout_seconds=60.0)
 
@@ -142,11 +162,14 @@ async def lifespan(app: FastAPI):
     await audio_pipeline.load()
     print("Whisper model is loaded.")
 
-    # watchdog_task = asyncio.create_task(llava_idle_watchdog())
+    # 3. Open the browser once per start.bat run (not on every --reload)
+    if not BROWSER_FLAG.exists():
+        BROWSER_FLAG.touch()
+        threading.Timer(0.6, webbrowser.open, args=(APP_URL,)).start()
 
     yield
 
-    # 3. Clears and stop the server
+    # 4. Clears and stop the server
     print("Stop server and unloads resources...")
     await llm_client.close()
     ml_models.clear()
@@ -183,6 +206,9 @@ async def get_llava():
             raise
 
 
+APP_URL = "http://127.0.0.1:8000"
+BROWSER_FLAG = Path(tempfile.gettempdir()) / "voiceai_browser.flag"
+
 BASE_DIR = Path(__file__).resolve().parents[1]
 app = FastAPI(title="Voice AI Studio", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
@@ -192,6 +218,30 @@ templates = Jinja2Templates(directory=BASE_DIR / "templates")
 @app.get("/")
 async def index(request: Request):
     return templates.TemplateResponse(request=request, name="index.html")
+
+
+@app.get("/api/history/{conversation_id}")
+async def get_history(conversation_id: str):
+    turns = await load_conversation_history(conversation_id)
+
+    return {
+        "conversation_id": conversation_id,
+        "turns": [
+            {
+                "user_text": turn.user_text,
+                "assistant_text": turn.assistant_text
+            }
+            for turn in turns
+        ]
+    }
+
+
+async def load_conversation_history(conversation_id):
+    try:
+        history = await asyncio.to_thread(get_recent_turns, conversation_id, 20)
+        return history
+    except Exception:
+        return PlainTextResponse(traceback.format_exc(), status_code=500)
 
 
 @app.post("/api/transcribe-file")
@@ -234,21 +284,6 @@ async def voice_ws(
     handler = mode_registry.create_handler(mode, llm_client, LLM_MODEL)
 
     await asyncio.to_thread(get_or_create_conversation, conversation_id, mode)
-
-    history = await asyncio.to_thread(get_recent_turns, conversation_id, 20)
-    await websocket.send_json({
-        "type": "history",
-        # "type": "ready",
-        "turns": [
-            {
-                "user_text": t.user_text,
-                "assistant_text": t.assistant_text,
-                "image_description": t.image_description,
-                "created_at": t.created_at.isoformat(),
-            }
-            for t in history
-        ],
-    })
 
     detector = await asyncio.to_thread(load_silero_vad, onnx=True)
     detector.reset_states()
@@ -331,12 +366,16 @@ async def voice_ws(
             if ticket == generation:
                 await send_json({"type": "error", "message": str(exc)[:180]})
 
-    async def process_image_context(description: str, ticket: int):
+    async def process_image_context(description: str, ticket: int, thumb: str | None = None, question: str = ""):
         metrics = {}
         try:
+            task_text = (
+                f"Отговори на въпроса: {question}" if question
+                else "Коментирай накратко какво виждаш и попитай как можеш да помогнеш."
+            )
             prompt_for_llm = (
-                f"[Потребителят качи изображение. Описание от визуалния модул: {description}]. "
-                "Коментирай накратко на български какво виждаш и попитай как можеш да помогнеш."
+                f"[Потребителят качи изображение. Извлечено от визуалния модул:\n{description}]\n"
+                f"{task_text}\nОтговаряй на български."
             )
             t1 = time.perf_counter()
             result = await handler.process_turn(prompt_for_llm)
@@ -376,17 +415,20 @@ async def voice_ws(
                 metrics["tts_ms"] = 0.0
                 await send_json({"type": "metrics", **metrics})
 
+            user_display = thumb if (thumb or "").startswith("data:image/") else "[Изображение]"
+            if question:
+                user_display += f"|||{question}"
+
             await asyncio.to_thread(
                 add_turn,
                 conversation_id,
-                "[Изображение]",
+                user_display,
                 reply_text,
                 mode=mode,
-                image_description=desc,
+                image_description=description,
                 llm_ms=metrics.get("llm_ms", 0.0),
                 tts_ms=metrics.get("tts_ms", 0.0),
             )
-
 
         except asyncio.CancelledError:
             raise
@@ -410,7 +452,6 @@ async def voice_ws(
                     continue
 
                 cmd_type = cmd.get("type")
-                await asyncio.to_thread(update_conversation_mode, conversation_id, cmd_type)
                 if cmd_type == "interrupt":
                     generation += 1
                     if task and not task.done():
@@ -424,13 +465,15 @@ async def voice_ws(
                     await send_json({"type": "reset_done", "mode": mode})
                 elif cmd_type == "image_context":
                     desc = (cmd.get("description") or "").strip()
+                    thumb = cmd.get("thumbnail")
+                    question = (cmd.get("question") or "").strip()
                     if desc:
                         generation += 1
                         if task and not task.done():
                             task.cancel()
                         ticket = generation
                         await send_json({"type": "processing"})
-                        task = asyncio.create_task(process_image_context(desc, ticket))
+                        task = asyncio.create_task(process_image_context(desc, ticket, thumb=thumb, question=question))
                 elif cmd_type == "text_message":
                     user_msg = (cmd.get("text") or "").strip()
                     if user_msg:
@@ -521,8 +564,10 @@ async def voice_ws(
 @app.post("/analyze-image")
 async def analyze_image(
     image: UploadFile = File(...),
-    prompt: Annotated[str, Form()] = "Describe this image in detail.",
-    max_new_tokens: Annotated[int, Form()] = 200,
+    prompt: Annotated[str, Form()] = "Transcribe all visible text verbatim, line by line, including column headers "
+                                        "and every number. Keep table rows together. Do not summarize or guess. "
+                                        "Cyrillic text is Bulgarian. If there is no text, describe the image.",
+    max_new_tokens: Annotated[int, Form()] = 768,
 ):
     image_bytes = await image.read()
     # Комбинираме хеша на файла + prompt-а, за да може същата снимка да се пита с различни въпроси
@@ -532,9 +577,19 @@ async def analyze_image(
         vision_cache.move_to_end(cache_key)
         return {"description": vision_cache[cache_key], "cached": True}
 
+    try:
+        ocr_text = await asyncio.to_thread(run_ocr, image_bytes)
+    except Exception:
+        log.exception("OCR грешка")
+        ocr_text = ""
+
+    if sum(c.isalnum() for c in ocr_text) >= 40:
+        vision_cache[cache_key] = ocr_text
+        if len(vision_cache) > VISION_CACHE_MAX_SIZE:
+            vision_cache.popitem(last=False)
+        return {"description": ocr_text, "cached": False}
+
     processor, model = await get_llava()
-    # ... вашият съществуващ код за инференция с LLaVA -> description ...
-    # description = ...
 
     try:
         pil_image = Image.open(BytesIO(image_bytes)).convert("RGB")
