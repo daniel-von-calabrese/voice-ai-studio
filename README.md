@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/dcdfe284-d2cc-4203-bf68-277fbc524d29
+
 # Voice AI Studio (v5)
 
 A low-latency multimodal voice and text AI studio with local inference (STT, Vision/OCR, LLM) and neural Bulgarian TTS.
