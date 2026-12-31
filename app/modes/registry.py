@@ -24,36 +24,40 @@ class Mode(ABC):
 class CVMode(Mode):
     def __init__(self, client: AsyncOpenAI, model_name: str):
         super().__init__(client, model_name)
-        self.stt_prompt = "Извършете анализ на CV на кандидат. Извличайте име, години опит, умения, езици и обобщение."
+        self.stt_prompt = "Извършете анализ на CV на кандидат."
         self.cv_data = CVFields()
+        self.last_question = next_question(self.cv_data)
 
     async def process_turn(self, text: str) -> dict[str, Any]:
-        # Примерен prompt за LLM
-        prompt = f"""
-        Анализирай текста и извлечи информация за CV:
-        {text}
-
-        Използвай следната структура:
-        - Име и фамилия
-        - Години опит
-        - Умения
-        - Езици
-        - Обобщение
-
-        Върни JSON с полета: full_name, years_of_experience, skills, languages, summary
-        """
+        current_json = self.cv_data.model_dump_json()
+        prompt = f"""Ти си прецизен парсър на данни за автобиография (CV) на български език.
+            Последен въпрос към кандидата: "{self.last_question}"
+            Вече събрани данни до момента: {current_json}
+            Нов отговор от кандидата: "{text}"
+            
+            Инструкции:
+            1. Извлечи САМО новите или коригирани факти от новия отговор на кандидата (взимайки предвид последния въпрос).
+            2. НИКОГА не попълвай мета-коментари или фрази като "Написал съм ги", "Нямам", "Не знам" като име, длъжност или образование — остави полето null или [].
+            3. Ако кандидатът дава имейл и телефон заедно, раздели ги точно в email и phone.
+            4. Генерирай кратко професионално обобщение (summary) на български в 2-3 изречения на база всички събрани до момента данни.
+            
+            Върни валиден JSON със следните ключове:
+            full_name (string или null), title (string или null), email (string или null), phone (string или null), location (string или null), education (string или null), years_of_experience (int или null), projects (list of strings), skills (list of strings), languages (list of strings), summary (string или null)."""
         try:
             response = await self.client.chat.completions.create(
                 model=self.model_name,
                 messages=[{"role": "user", "content": prompt}],
                 response_format={"type": "json_object"},
+                temperature=0.1,
             )
             data = response.choices[0].message.content
             extracted = TurnExtraction.model_validate_json(data)
             self.cv_data = merge_cv(self.cv_data, extracted)
+            question = next_question(self.cv_data)
+            self.last_question = question
             return {
                 "data": self.cv_data.model_dump(),
-                "answer": next_question(self.cv_data),
+                "answer": question,
             }
         except Exception as e:
             return {"error": str(e)}
@@ -68,6 +72,7 @@ class CoachMode(Mode):
         self.system_prompt = (
             "Ти си опитен Senior AI Engineer и интервюиращ за позиция Junior AI / ML Engineer. "
             "Водиш реалистично, но подкрепящо техническо интервю на български език (като запазваш точните английски технически термини като VRAM, KV-cache, quantization, RAG, WebSocket, latency). "
+            "Задавай само по ЕДИН кратък, практически въпрос на ход (до 2 изречения), фокусиран върху реални инженерни избори (защо си избрал даден подход пред друг), без прекалено теоретизиране."
             "Правила:\n"
             "1. Задавай по ЕДИН конкретен въпрос на ход (започни с архитектурата на проекти с локални LLM, управление на паметта, Python/FastAPI или RAG).\n"
             "2. Когато кандидатът отговори, първо дай кратка, честна оценка (оценка от 1 до 10, какво е казал добре и какво е пропуснал), и веднага задай следващия логичен въпрос.\n"

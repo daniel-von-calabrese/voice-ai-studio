@@ -115,9 +115,11 @@
         }
         .message-input-container {
             display: flex;
+            gap: 12px;
         }
 
     </style>
+    <script src="/static/js/html2pdf.bundle.min.js"></script>
     <script src="{{ url_for('static', path='js/app.js') }}" defer></script>
 </head>
 <body>
@@ -141,7 +143,9 @@
             <option value="assistant">3. Гласов асистент</option>
             <option value="transcriber">4. Транскрипция с резюме</option>
         </select>
-        <button id="downloadBtn" disabled>Изтегли CV (JSON)</button>
+        <button id="addCvPhotoBtn" type="button">🖼️ Добави Снимка към CV</button>
+        <input type="file" id="cvPhotoInput" accept="image/*" hidden>
+        <button id="downloadBtn" disabled>Изтегли CV (PDF)</button>
         <button id="clearBtn">Изчисти</button>
     </div>
 

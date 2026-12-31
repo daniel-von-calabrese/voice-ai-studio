@@ -5,6 +5,8 @@ let recordingStartedAt = 0;
 const uploadedThumbnails = [];
 let pendingImages = [];
 let isSending = false;
+let cvPhotoDataUrl = null;
+let cvDataJson = null;
 
 function readFileAsDataURL(file) {
     return new Promise((resolve, reject) => {
@@ -14,7 +16,6 @@ function readFileAsDataURL(file) {
         reader.readAsDataURL(file);
     });
 }
-
 
 function beginLocalRecording(stream) {
     recordedChunks = [];
@@ -99,6 +100,8 @@ function endLocalRecording() {
         start = root.querySelector('#startBtn'),
         stop = root.querySelector('#stopBtn'),
         downloadBtn = root.querySelector('#downloadBtn'),
+        addCvPhotoBtn = root.querySelector('#addCvPhotoBtn'),
+        cvPhotoInput = root.querySelector('#cvPhotoInput'),
         clearBtn = root.querySelector('#clearBtn'),
         imageBtn = root.querySelector('#imageBtn'),
         imageInput = root.querySelector('#imageInput'),
@@ -141,9 +144,9 @@ function endLocalRecording() {
 
     function updateCvDisplay(data) {
         latestCvData = data || {};
-        const formatted = JSON.stringify(latestCvData, null, 2);
-        if (cvOutput) cvOutput.textContent = formatted;
-        if (cvLegacy) cvLegacy.textContent = formatted;
+        const cvDataJson = JSON.stringify(latestCvData, null, 2);
+        if (cvOutput) cvOutput.textContent = cvDataJson;
+        if (cvLegacy) cvLegacy.textContent = cvDataJson;
         if (downloadBtn) {
             downloadBtn.disabled = Object.keys(latestCvData).length === 0;
         }
@@ -388,15 +391,18 @@ function endLocalRecording() {
     }
 
     function downloadCv() {
-        const blob = new Blob([JSON.stringify(latestCvData, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'cv_data.json';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
+//        const blob = new Blob([JSON.stringify(latestCvData, null, 2)], { type: 'application/json' });
+        downloadCvPdf(latestCvData);
+//        const url = URL.createObjectURL(blob);
+////        console.log(cvDataJson);
+////        console.log(latestCvData);
+//        const a = document.createElement('a');
+//        a.href = url;
+//        a.download = 'cv_data.json';
+//        document.body.appendChild(a);
+//        a.click();
+//        a.remove();
+//        URL.revokeObjectURL(url);
     }
 
     function setVisionLoading(isLoading, customText = "") {
@@ -423,6 +429,16 @@ function endLocalRecording() {
         if (log) {
             log.textContent = '';
         }
+
+        cvPhotoDataUrl = null;
+        if (addCvPhotoBtn) {
+            addCvPhotoBtn.textContent = '🖼️ Добави Снимка към CV';
+        }
+
+        if (cvPhotoInput) {
+            cvPhotoInput.value = '';
+        }
+
         const currentConversationId = getOrCreateConversationId();
         localStorage.removeItem(`img_thumbs_${currentConversationId}`);
         updateCvDisplay({});
@@ -809,5 +825,129 @@ function endLocalRecording() {
             sendMessage();
         }
     });
+
+    addCvPhotoBtn.addEventListener('click', (event) => {
+
+    });
+
+    if (addCvPhotoBtn && cvPhotoInput) {
+        addCvPhotoBtn.addEventListener('click', () => cvPhotoInput.click());
+
+        cvPhotoInput.addEventListener('change', (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = () => {
+                cvPhotoDataUrl = reader.result;
+                addCvPhotoBtn.textContent = '✅ Снимка добавена';
+                addCvPhotoBtn.title = file.name;
+            };
+            reader.readAsDataURL(file);
+        });
+    }
+
+    function escapeHtml(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function downloadCvPdf(rawCv) {
+        const cvData = (rawCv && rawCv.data && typeof rawCv.data === 'object' && !Array.isArray(rawCv.data))
+            ? rawCv.data
+            : rawCv;
+
+        if (!cvData || typeof cvData !== 'object' || Object.keys(cvData).length === 0) {
+            alert('Няма попълнени CV данни за генериране на PDF.');
+            return;
+        }
+
+        const fullName = escapeHtml(cvData.full_name || 'Автобиография (CV)');
+        const title = escapeHtml(cvData.title || '');
+        const contacts = [cvData.email, cvData.phone, cvData.location]
+            .filter(Boolean)
+            .map(escapeHtml)
+            .join(' &nbsp;•&nbsp; ');
+
+        const expYears = cvData.years_of_experience;
+        const expBadge = (expYears !== null && expYears !== undefined && expYears !== '')
+            ? `<div style="display:inline-block; background:#eff6ff; color:#1d4ed8; font-weight:bold; font-size:12px; padding:4px 10px; border-radius:6px; margin-top:8px;">Професионален опит: ${escapeHtml(expYears)} ${Number(expYears) === 1 ? 'година' : 'години'}</div>`
+            : '';
+
+        const summary = escapeHtml(cvData.summary || '');
+        const education = escapeHtml(cvData.education || '');
+        const skills = Array.isArray(cvData.skills) ? cvData.skills : [];
+        const projects = Array.isArray(cvData.projects) ? cvData.projects : [];
+        const languages = Array.isArray(cvData.languages) ? cvData.languages : [];
+
+        const photoHtml = cvPhotoDataUrl
+            ? `<img src="${cvPhotoDataUrl}" style="width:105px; height:105px; object-fit:cover; border-radius:10px; border:1px solid #cbd5e1; margin-left:20px; flex-shrink:0;" />`
+            : '';
+
+        const container = document.createElement('div');
+        container.style.cssText = 'width:680px; padding:36px; background:#ffffff; color:#1e293b; font-family:Arial, Helvetica, sans-serif; line-height:1.5;';
+
+        container.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid #2563eb; padding-bottom:18px; margin-bottom:20px;">
+                <div>
+                    <h1 style="margin:0 0 4px 0; font-size:26px; color:#0f172a;">${fullName}</h1>
+                    ${title ? `<div style="font-size:15px; font-weight:bold; color:#2563eb; margin-bottom:6px;">${title}</div>` : ''}
+                    ${contacts ? `<div style="font-size:13px; color:#475569;">${contacts}</div>` : ''}
+                    ${expBadge}
+                </div>
+                ${photoHtml}
+            </div>
+
+            ${summary ? `
+            <div style="margin-bottom:20px;">
+                <h2 style="font-size:13px; text-transform:uppercase; letter-spacing:0.6px; color:#2563eb; border-bottom:1px solid #e2e8f0; padding-bottom:4px; margin:0 0 8px 0;">Професионално резюме</h2>
+                <p style="margin:0; font-size:13.5px; color:#334155;">${summary}</p>
+            </div>` : ''}
+
+            ${skills.length ? `
+            <div style="margin-bottom:20px;">
+                <h2 style="font-size:13px; text-transform:uppercase; letter-spacing:0.6px; color:#2563eb; border-bottom:1px solid #e2e8f0; padding-bottom:4px; margin:0 0 8px 0;">Технически умения</h2>
+                <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                    ${skills.map(s => `<span style="background:#f1f5f9; color:#0f172a; border:1px solid #cbd5e1; padding:3px 9px; border-radius:6px; font-size:12.5px; font-weight:500;">${escapeHtml(s)}</span>`).join('')}
+                </div>
+            </div>` : ''}
+
+            ${projects.length ? `
+            <div style="margin-bottom:20px;">
+                <h2 style="font-size:13px; text-transform:uppercase; letter-spacing:0.6px; color:#2563eb; border-bottom:1px solid #e2e8f0; padding-bottom:4px; margin:0 0 8px 0;">Ключови проекти</h2>
+                <ul style="margin:0; padding-left:18px; font-size:13.5px; color:#334155;">
+                    ${projects.map(p => `<li style="margin-bottom:5px;">${escapeHtml(p)}</li>`).join('')}
+                </ul>
+            </div>` : ''}
+
+            ${education ? `
+            <div style="margin-bottom:20px;">
+                <h2 style="font-size:13px; text-transform:uppercase; letter-spacing:0.6px; color:#2563eb; border-bottom:1px solid #e2e8f0; padding-bottom:4px; margin:0 0 8px 0;">Образование</h2>
+                <p style="margin:0; font-size:13.5px; color:#334155;">${education}</p>
+            </div>` : ''}
+
+            ${languages.length ? `
+            <div>
+                <h2 style="font-size:13px; text-transform:uppercase; letter-spacing:0.6px; color:#2563eb; border-bottom:1px solid #e2e8f0; padding-bottom:4px; margin:0 0 8px 0;">Езици</h2>
+                <ul style="margin:0; padding-left:18px; font-size:13.5px; color:#334155;">
+                    ${languages.map(lang => `<li style="margin-bottom:4px;">${escapeHtml(lang)}</li>`).join('')}
+                </ul>
+            </div>` : ''}
+        `;
+
+        const safeFileName = (cvData.full_name || 'CV').replace(/[^a-zA-Zа-яА-Я0-9_-]/g, '_');
+        const opt = {
+            margin: 10,
+            filename: `${safeFileName}.pdf`,
+            image: { type: 'jpeg', quality: 0.95 },
+            html2canvas: { scale: 2, useCORS: true },
+            jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+        };
+
+        html2pdf().set(opt).from(container).save();
+    }
 
 })();
