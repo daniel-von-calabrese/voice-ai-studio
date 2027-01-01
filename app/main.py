@@ -1,10 +1,10 @@
 import asyncio
+import base64
 import traceback
 import gc
 import hashlib
 import json
 import logging
-import sys
 import os
 import tempfile
 import time
@@ -17,19 +17,21 @@ from typing import Annotated
 import threading
 import webbrowser
 
-from app.optimization import check_and_prepare_v100
 import pytesseract
 from PIL import Image, ImageOps
-from transformers import AutoProcessor, BitsAndBytesConfig, LlavaProcessor, LlavaForConditionalGeneration
 
 try:
     import torch
     from silero_vad import load_silero_vad
-    HAS_LOCAL_VAD = True
+    from faster_whisper import WhisperModel
+    from transformers import AutoProcessor, BitsAndBytesConfig, LlavaForConditionalGeneration
 except ImportError:
     torch = None
     load_silero_vad = None
-    HAS_LOCAL_VAD = False
+    WhisperModel = None
+    AutoProcessor = None
+    BitsAndBytesConfig = None
+    LlavaForConditionalGeneration = None
 
 import httpx
 import numpy as np
@@ -62,6 +64,13 @@ from app.db import (
     Turn,
 )
 
+LOCAL_VOICE = None not in (torch, load_silero_vad, WhisperModel)
+LLM_BASE_URL = (os.getenv("LLM_BASE_URL") or os.getenv("OLLAMA_BASE_URL") or (
+    "http://127.0.0.1:8080/v1/" if LOCAL_VOICE else "https://generativelanguage.googleapis.com/v1beta/openai/")).strip()
+LLM_API_KEY = os.getenv("LLM_API_KEY", "not-needed")
+LLM_MODEL = os.getenv("LLM_MODEL") or os.getenv("OLLAMA_MODEL") or ("qwen3-coder-30b" if LOCAL_VOICE else "gemini-3.8-flash")
+VAD_RMS = float(os.getenv("VAD_RMS", "0.015"))
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -71,7 +80,6 @@ log = logging.getLogger("voice-studio")
 RATE = 16000
 FRAME = 512
 MAX_SECONDS = 22
-LLM_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:14b-q8_0")
 MODEL_ID = "llava-hf/llava-1.5-7b-hf"
 
 # --- Config LLaVA VRAM and cache ---
@@ -86,13 +94,14 @@ vision_cache: OrderedDict[str, str] = OrderedDict()
 mode_registry = ModeRegistry()
 audio_pipeline = AudioPipeline()
 llm_client = AsyncOpenAI(
-    base_url=os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:8080/v1/").strip(),
-    api_key="ollama",
+    base_url=LLM_BASE_URL,
+    api_key=LLM_API_KEY,
     timeout=90,
 )
 
 
-pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+if os.name == "nt":
+    pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
 
 
 def run_ocr(image_bytes: bytes) -> str:
@@ -115,7 +124,7 @@ async def unload_llava_model() -> bool:
         ml_models.pop("llava_processor", None)
         last_llava_used = 0.0
         gc.collect()
-        if torch.cuda.is_available():
+        if torch and torch.cuda.is_available():
             torch.cuda.empty_cache()
             torch.cuda.ipc_collect()
         print("[VRAM] LLaVA е разтоварена. Освободени са ~8 GB VRAM.")
@@ -162,15 +171,16 @@ async def llava_idle_watchdog():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # 1. Wait for llama-server to load the model before VRAM check
-    llama_base = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1").replace("/v1/", "")
-    await wait_for_llama_server(base_url=llama_base, timeout_seconds=60.0)
+    llama_base = LLM_BASE_URL.rstrip("/").removesuffix("/v1")
+    if LOCAL_VOICE:
+        await wait_for_llama_server(base_url=llama_base, timeout_seconds=60.0)
 
     # 2. Loads Whisper first
     await audio_pipeline.load()
     print("Whisper model is loaded.")
 
     # 3. Open the browser once per start.bat run (not on every --reload)
-    if not BROWSER_FLAG.exists():
+    if LOCAL_VOICE and not BROWSER_FLAG.exists():
         BROWSER_FLAG.touch()
         threading.Timer(0.6, webbrowser.open, args=(APP_URL,)).start()
 
@@ -180,7 +190,7 @@ async def lifespan(app: FastAPI):
     print("Stop server and unloads resources...")
     await llm_client.close()
     ml_models.clear()
-    if torch.cuda.is_available():
+    if torch and torch.cuda.is_available():
         torch.cuda.empty_cache()
 
 
@@ -208,7 +218,7 @@ async def get_llava():
             ml_models.pop("llava_model", None)
             ml_models.pop("llava_processor", None)
             gc.collect()
-            if torch.cuda.is_available():
+            if torch and torch.cuda.is_available():
                 torch.cuda.empty_cache()
             raise
 
@@ -285,10 +295,6 @@ async def voice_ws(
     websocket: WebSocket,
     mode: str = Query(default="cv", pattern="^(cv|coach|assistant|transcriber)$"),
 ):
-    # if not HAS_LOCAL_VAD:
-    #     # В облачен режим без PyTorch пропускаме локалния VAD
-    #     self.model = None
-
     await websocket.accept()
     session_id = str(uuid.uuid4())
     conversation_id = websocket.query_params.get("cid") or str(uuid.uuid4())
@@ -296,8 +302,10 @@ async def voice_ws(
 
     await asyncio.to_thread(get_or_create_conversation, conversation_id, mode)
 
-    detector = await asyncio.to_thread(load_silero_vad, onnx=True)
-    detector.reset_states()
+    detector = None
+    if LOCAL_VOICE:
+        detector = await asyncio.to_thread(load_silero_vad, onnx=True)
+        detector.reset_states()
 
     send_lock = asyncio.Lock()
     task: asyncio.Task | None = None
@@ -528,8 +536,10 @@ async def voice_ws(
             while len(carry) >= FRAME:
                 frame = carry[:FRAME].copy()
                 carry = carry[FRAME:]
-                probability = float(detector(torch.from_numpy(frame), RATE).item())
-                voiced = probability >= 0.5
+                if detector:
+                    voiced = float(detector(torch.from_numpy(frame), RATE).item()) >= 0.5
+                else:
+                    voiced = float(np.sqrt(np.mean(frame ** 2))) >= VAD_RMS
 
                 if voiced:
                     if not has_speech:
@@ -559,7 +569,8 @@ async def voice_ws(
                     has_speech = False
                     silent_frames = 0
                     speech_frames = 0
-                    detector.reset_states()
+                    if detector:
+                        detector.reset_states()
                     if valid:
                         ticket = generation
                         await send_json({"type": "processing"})
@@ -599,6 +610,17 @@ async def analyze_image(
         if len(vision_cache) > VISION_CACHE_MAX_SIZE:
             vision_cache.popitem(last=False)
         return {"description": ocr_text, "cached": False}
+
+    if not LOCAL_VOICE:
+        url = f"data:{image.content_type or 'image/png'};base64,{base64.b64encode(image_bytes).decode()}"
+        response = await llm_client.chat.completions.create(
+            model=LLM_MODEL,
+            messages=[{"role": "user", "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": url}},
+            ]}],
+        )
+        return {"description": (response.choices[0].message.content or "").strip(), "cached": False}
 
     processor, model = await get_llava()
 

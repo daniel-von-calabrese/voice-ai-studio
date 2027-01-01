@@ -1,16 +1,21 @@
 import asyncio
+import base64
+import io
 import logging
 import os
+import subprocess
+import wave
 
 import edge_tts
 import numpy as np
+from openai import OpenAI
 
 try:
     from faster_whisper import WhisperModel
-    HAS_LOCAL_VAD = True
+    LOCAL_VOICE = True
 except ImportError:
     WhisperModel = None
-    HAS_LOCAL_VAD = False
+    LOCAL_VOICE = False
 
 log = logging.getLogger("voice-studio.audio")
 
@@ -32,6 +37,9 @@ class AudioPipeline:
         self._stt_lock = asyncio.Lock()
 
     async def load(self) -> None:
+        if WhisperModel is None:
+            log.info("Няма faster-whisper: транскрипцията минава през Gemini.")
+            return
         log.info(
             "Load Whisper model: %s (%s / %s)",
             self.model_name,
@@ -47,7 +55,39 @@ class AudioPipeline:
         )
         log.info("Whisper моделът е зареден успешно.")
 
+    def _transcribe_cloud(self, audio: np.ndarray | str) -> str:
+        if isinstance(audio, str):  # качен файл -> 16 kHz mono WAV
+            wav = subprocess.run(
+                ["ffmpeg", "-i", audio, "-ar", "16000", "-ac", "1", "-f", "wav", "pipe:1"],
+                capture_output=True, check=True,
+            ).stdout
+        else:  # float32 16 kHz от микрофона
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(16000)
+                w.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
+            wav = buf.getvalue()
+
+        client = OpenAI(
+            api_key=os.getenv("LLM_API_KEY"),
+            base_url=os.getenv("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/"),
+            timeout=90,
+        )
+        response = client.chat.completions.create(
+            model=os.getenv("LLM_MODEL", "gemini-3.8-flash"),
+            messages=[{"role": "user", "content": [
+                {"type": "text", "text": "Transcribe this audio verbatim (usually Bulgarian). "
+                                         "Return only the transcript, or nothing if there is no speech."},
+                {"type": "input_audio", "input_audio": {"data": base64.b64encode(wav).decode(), "format": "wav"}},
+            ]}],
+        )
+        return (response.choices[0].message.content or "").strip()
+
     def _transcribe_sync(self, audio: np.ndarray | str, initial_prompt: str | None = None) -> str:
+        if WhisperModel is None:
+            return self._transcribe_cloud(audio)
         if self.whisper is None:
             raise RuntimeError("Whisper моделът не е инициализиран.")
         segments, _ = self.whisper.transcribe(
