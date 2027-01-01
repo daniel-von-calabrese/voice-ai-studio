@@ -68,7 +68,7 @@ LOCAL_VOICE = None not in (torch, load_silero_vad, WhisperModel)
 LLM_BASE_URL = (os.getenv("LLM_BASE_URL") or os.getenv("OLLAMA_BASE_URL") or (
     "http://127.0.0.1:8080/v1/" if LOCAL_VOICE else "https://generativelanguage.googleapis.com/v1beta/openai/")).strip()
 LLM_API_KEY = os.getenv("LLM_API_KEY", "not-needed")
-LLM_MODEL = os.getenv("LLM_MODEL") or os.getenv("OLLAMA_MODEL") or ("qwen3-coder-30b" if LOCAL_VOICE else "gemini-3.8-flash")
+LLM_MODEL = os.getenv("LLM_MODEL") or os.getenv("OLLAMA_MODEL") or ("qwen3-coder-30b" if LOCAL_VOICE else "gemini-2.5-flash-lite")
 VAD_RMS = float(os.getenv("VAD_RMS", "0.015"))
 
 logging.basicConfig(
