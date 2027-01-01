@@ -872,6 +872,17 @@ function endLocalRecording() {
             .map(escapeHtml)
             .join(' &nbsp;•&nbsp; ');
 
+        const formatClickableLink = (rawUrl) => {
+            const clean = String(rawUrl).trim();
+            const fullHref = /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
+            return `<a href="${escapeHtml(fullHref)}" style="color:#2563eb; text-decoration:none;">${escapeHtml(clean)}</a>`;
+        };
+
+        const links = [cvData.github, cvData.linkedin]
+            .filter(Boolean)
+            .map(formatClickableLink)
+            .join(' &nbsp;•&nbsp; ');
+
         const expYears = cvData.years_of_experience;
         const expBadge = (expYears !== null && expYears !== undefined && expYears !== '')
             ? `<div style="display:inline-block; background:#eff6ff; color:#1d4ed8; font-weight:bold; font-size:12px; padding:4px 10px; border-radius:6px; margin-top:8px;">Професионален опит: ${escapeHtml(expYears)} ${Number(expYears) === 1 ? 'година' : 'години'}</div>`
@@ -896,6 +907,7 @@ function endLocalRecording() {
                     <h1 style="margin:0 0 4px 0; font-size:26px; color:#0f172a;">${fullName}</h1>
                     ${title ? `<div style="font-size:15px; font-weight:bold; color:#2563eb; margin-bottom:6px;">${title}</div>` : ''}
                     ${contacts ? `<div style="font-size:13px; color:#475569;">${contacts}</div>` : ''}
+                    ${links ? `<div style="font-size:12.5px; margin-top:4px;">${links}</div>` : ''}
                     ${expBadge}
                 </div>
                 ${photoHtml}

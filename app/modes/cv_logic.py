@@ -16,6 +16,8 @@ class CVFields(BaseModel):
     skills: list[str] = Field(default_factory=list)
     languages: list[str] = Field(default_factory=list)
     summary: str | None = None
+    github: str | None = None
+    linkedin: str | None = None
 
     @field_validator("languages", "skills", "projects", mode="before")
     @classmethod
@@ -53,7 +55,7 @@ class TurnExtraction(CVFields):
 def merge_cv(old: CVFields, new: CVFields) -> CVFields:
     data = old.model_dump()
     updated = new.model_dump()
-    for field in ("full_name", "years_of_experience", "summary", "title", "email", "phone", "location", "education"):
+    for field in ("full_name", "years_of_experience", "summary", "title", "email", "phone", "location", "education", "github", "linkedin"):
         if updated[field] is not None and (
             not isinstance(updated[field], str) or updated[field].strip()
         ):

@@ -42,7 +42,7 @@ class CVMode(Mode):
             4. Генерирай кратко професионално обобщение (summary) на български в 2-3 изречения на база всички събрани до момента данни.
             
             Върни валиден JSON със следните ключове:
-            full_name (string или null), title (string или null), email (string или null), phone (string или null), location (string или null), education (string или null), years_of_experience (int или null), projects (list of strings), skills (list of strings), languages (list of strings), summary (string или null)."""
+            full_name (string или null), title (string или null), email (string или null), phone (string или null), location (string или null), education (string или null), years_of_experience (int или null), projects (list of strings), skills (list of strings), languages (list of strings), summary (string или null), github (string или null), linkedin (string или null)."""
         try:
             response = await self.client.chat.completions.create(
                 model=self.model_name,
