@@ -76,7 +76,7 @@ class AudioPipeline:
             timeout=90,
         )
         response = client.chat.completions.create(
-            model=os.getenv("LLM_MODEL", "gemini-3.8-flash"),
+            model=os.getenv("LLM_MODEL", "gemini-2.5-flash-lite"),
             messages=[{"role": "user", "content": [
                 {"type": "text", "text": "Transcribe this audio verbatim (usually Bulgarian). "
                                          "Return only the transcript, or nothing if there is no speech."},
