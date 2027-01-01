@@ -31,3 +31,4 @@ verify_db.py
 *.pth
 
 *.exe
+__pycache__/
