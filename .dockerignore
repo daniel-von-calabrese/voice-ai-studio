@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.git/
+.gitignore
+*.db
+*.sqlite3
+*.gguf
+*.mp4
+*.mp3
+tests/

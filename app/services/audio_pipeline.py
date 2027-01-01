@@ -4,7 +4,13 @@ import os
 
 import edge_tts
 import numpy as np
-from faster_whisper import WhisperModel
+
+try:
+    from faster_whisper import WhisperModel
+    HAS_LOCAL_VAD = True
+except ImportError:
+    WhisperModel = None
+    HAS_LOCAL_VAD = False
 
 log = logging.getLogger("voice-studio.audio")
 

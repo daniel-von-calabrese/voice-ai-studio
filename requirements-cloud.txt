@@ -1,0 +1,10 @@
+openai
+fastapi[all]
+pydantic>=2
+numpy
+edge-tts
+sqlalchemy>=2
+httpx
+python-multipart
+Pillow>=10.0.1
+pytesseract

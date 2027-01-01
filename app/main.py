@@ -22,9 +22,17 @@ import pytesseract
 from PIL import Image, ImageOps
 from transformers import AutoProcessor, BitsAndBytesConfig, LlavaProcessor, LlavaForConditionalGeneration
 
+try:
+    import torch
+    from silero_vad import load_silero_vad
+    HAS_LOCAL_VAD = True
+except ImportError:
+    torch = None
+    load_silero_vad = None
+    HAS_LOCAL_VAD = False
+
 import httpx
 import numpy as np
-import torch
 from fastapi import (
     FastAPI,
     File,
@@ -41,7 +49,6 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from openai import AsyncOpenAI
 from pydantic import ValidationError
-from silero_vad import load_silero_vad
 from app.services.audio_pipeline import AudioPipeline
 from app.modes.modes_registry import ModeRegistry
 from io import BytesIO
@@ -278,6 +285,10 @@ async def voice_ws(
     websocket: WebSocket,
     mode: str = Query(default="cv", pattern="^(cv|coach|assistant|transcriber)$"),
 ):
+    # if not HAS_LOCAL_VAD:
+    #     # В облачен режим без PyTorch пропускаме локалния VAD
+    #     self.model = None
+
     await websocket.accept()
     session_id = str(uuid.uuid4())
     conversation_id = websocket.query_params.get("cid") or str(uuid.uuid4())
