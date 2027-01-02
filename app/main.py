@@ -45,6 +45,7 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
     HTTPException,
+    Response,
 )
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -673,5 +674,11 @@ async def manual_unload_vision():
 
 
 @app.get("/robots.txt", response_class=PlainTextResponse)
-def robots_txt():
-    return "User-agent: *\nDisallow: /\n"
+def robots_txt(response: Response):
+    content = (
+        "User-agent: LinkedInBot\n"
+        "Allow: /\n\n"
+        "User-agent: *\n"
+        "Disallow: /\n"
+    )
+    return PlainTextResponse(content=content, headers={"X-Robots-Tag": "noarchive"})
