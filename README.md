@@ -1,4 +1,5 @@
-
+> **Live Cloud Demo (Google Cloud Run):** https://voice-ai-studio-1000481226665.europe-west1.run.app/  
+> *(Note: Cloud instance runs on CPU/RAM with Gemini Flash Lite API fallback; local benchmark metrics below were measured on NVIDIA Tesla V100 32GB).*
 
 https://github.com/user-attachments/assets/dcdfe284-d2cc-4203-bf68-277fbc524d29
 

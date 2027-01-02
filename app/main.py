@@ -670,3 +670,8 @@ async def manual_unload_vision():
     """Позволява ръчно освобождаване на VRAM от интерфейса или API."""
     unloaded = await unload_llava_model()
     return {"unloaded": unloaded}
+
+
+@app.get("/robots.txt", response_class=PlainTextResponse)
+def robots_txt():
+    return "User-agent: *\nDisallow: /\n"
